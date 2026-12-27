@@ -1,0 +1,33 @@
+/* The iPad's look. Upstream's stylesheets stay as they are; this one loads after them.
+   Never set touch-action on html, body or #root: WebKit stops sending double-taps to anything inside. */
+html:root { --s-menu-row-h: 36px; }
+
+/* The menu that stands in for the Mac menu bar. The button lies above upstream's page (60 and less)
+   and behind its dialogs (100 and up), so it neither covers a title nor opens over a dialog. */
+#ipad-menu { position: fixed; z-index: 90; top: 0; left: 50%; transform: translateX(-50%); width: 52px; height: 44px; font-size: 20px; color: #ddd; background: #222; border: 1px solid #444; border-radius: 0 0 10px 10px; }
+[data-ipad-menu] { position: fixed; z-index: 9999; left: 50%; transform: translateX(-50%); display: flex; gap: 16px; padding: 14px; background: #1b1b1b; border: 1px solid #444; border-radius: 12px; }
+[data-ipad-menu] section { display: flex; flex-direction: column; min-width: 210px; }
+[data-ipad-menu] h2 { font-size: 13px; color: #888; margin: 0 0 6px 10px; }
+[data-ipad-menu] button { min-height: 44px; text-align: left; padding: 0 10px; font-size: 16px; color: #eee; background: none; border: 0; border-radius: 8px; }
+[data-ipad-menu] button:disabled { color: #666; }
+
+/* touch.ts replays drags itself; keep the system's own drag from starting too (check on a device). */
+[draggable="true"] { -webkit-user-drag: none; }
+/* A finger scrubs the waveforms instead of scrolling them. */
+[data-testid="player-overview"], [data-testid="player-detail"] { touch-action: none; }
+/* Shown only under a mouse pointer upstream; a finger has no hover. */
+.TreeView-module__ejectButton { opacity: 1 !important; pointer-events: auto !important; visibility: visible !important; }
+/* A tap counts as hovering, which would put a live delete cross in the corner of a small pad.
+   The HOT CUE list has its own, so a finger still has a way to delete a cue. */
+.Player-module__padDelete { display: none !important; }
+/* Taller menu rows need a menu that can scroll. */
+body > [role="menu"] { max-height: calc(100dvh - 16px); overflow-y: auto; }
+/* A tap on an unselected row's stars selects the row; only a selected row's stars rate. */
+[role="row"][aria-selected="false"] [role="radio"] { pointer-events: none; }
+
+/* Narrow windows and portrait. */
+@media (max-width: 1100px) {
+  html:root { --s-player-right-w: 170px; --s-pad-tab-w: 64px; }
+  .Player-module__padCluster { justify-content: flex-start !important; gap: 10px !important; overflow-x: auto; padding: 0 8px; }
+}
+@media (max-width: 900px) { .Player-module__player[data-dual] { --s-player-right-w: 0px; } }
