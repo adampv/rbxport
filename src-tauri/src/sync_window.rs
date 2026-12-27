@@ -8,6 +8,8 @@
 //! Preferences, whichever window set them.
 
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+#[cfg(mobile)]
+use crate::mobile::compat::*;
 
 use crate::error::{AppError, AppResult, ErrorKind};
 

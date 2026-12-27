@@ -7,6 +7,8 @@
 //! as the Preferences and the Sync Manager do.
 
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+#[cfg(mobile)]
+use crate::mobile::compat::*;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::error::{AppError, AppResult, ErrorKind};

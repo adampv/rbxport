@@ -8,7 +8,8 @@ target/
 .env.sentry
 
 # Tauri
-src-tauri/gen/
+src-tauri/gen/*
+!src-tauri/gen/apple/
 
 # Private research and captured reference material. Never commit these.
 .agents/

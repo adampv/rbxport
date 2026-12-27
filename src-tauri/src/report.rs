@@ -2,6 +2,8 @@
 //! preview before the user explicitly chooses whether to submit it.
 use std::fmt::Write as _;
 use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
+#[cfg(mobile)]
+use crate::mobile::compat::*;
 use crate::error::{AppError, AppResult};
 
 #[tauri::command]

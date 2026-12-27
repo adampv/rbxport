@@ -1,6 +1,8 @@
 //! Navigation from Sync Manager to the existing main-owned repair dialog.
 use std::sync::Arc;
 use tauri::{Emitter, Manager};
+#[cfg(mobile)]
+use crate::mobile::compat::*;
 use crate::error::{AppError, AppResult, ErrorKind};
 use crate::missing_files_request::{Requests, MAIN};
 

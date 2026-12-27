@@ -43,7 +43,10 @@ mod rx3_link;
 mod network_labels;
 pub mod logging;
 mod log_window;
+#[cfg_attr(mobile, path = "mobile/menu.rs")]
 pub mod menu;
+#[cfg(mobile)]
+mod mobile;
 pub mod player;
 pub mod preview;
 mod path_mappings;
@@ -261,7 +264,6 @@ fn report_problem(app: &tauri::AppHandle, problem: dto::LibraryProblemDto) {
     let _ = tauri::Emitter::emit(app, "library:problem", problem);
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 /// Brings the window onto a screen that can hold it, at startup.
 ///
 /// The configured 1800x1130 is larger than a 13-inch laptop's work area, and
@@ -281,6 +283,7 @@ const MAIN_WINDOW: &str = "main";
 /// it when the page never gets that far (`startup::reveal_if_page_stalls`); a
 /// restore that included visibility called `show()` the moment the window was
 /// built, and the window came up as an empty frame until React drew into it.
+#[cfg(desktop)]
 const WINDOW_STATE: tauri_plugin_window_state::StateFlags =
     tauri_plugin_window_state::StateFlags::all().difference(tauri_plugin_window_state::StateFlags::VISIBLE);
 
@@ -297,6 +300,7 @@ const SETTLE_WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
 /// Registered after the window-state plugin, which is told to
 /// `skip_initial_state` so that the restore happens here instead — the check
 /// has to follow it, and it cannot follow something this does not control.
+#[cfg(desktop)]
 fn window_geometry() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     use tauri_plugin_window_state::{AppHandleExt, WindowExt};
 
@@ -359,6 +363,7 @@ fn window_geometry() -> tauri::plugin::TauriPlugin<tauri::Wry> {
         .build()
 }
 
+#[cfg(desktop)]
 fn fit_window<R: tauri::Runtime>(window: &tauri::Window<R>) {
     use tauri::{PhysicalPosition, PhysicalSize};
 
@@ -432,6 +437,7 @@ pub fn browser_args() -> Option<String> {
 }
 
 #[allow(clippy::too_many_lines, reason = "the command list is one line per command, and that is the whole function")]
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     startup::begin();
     logging::install();
@@ -456,9 +462,13 @@ pub fn run() {
         }
     }
 
-    let result = tauri::Builder::default()
+    #[cfg(mobile)]
+    use mobile::compat::*;
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_opener::init());
+    #[cfg(desktop)]
+    let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         // Puts the window back where it was: size, position, and whether it
         // was maximised. Restored before the window is shown, so it does not
@@ -476,7 +486,8 @@ pub fn run() {
                 .skip_initial_state(MAIN_WINDOW)
                 .build(),
         )
-        .plugin(window_geometry())
+        .plugin(window_geometry());
+    let result = builder
         .manage(Arc::new(AppState::new()))
         .manage(Arc::new(crate::player::Player::default()))
         .manage(Arc::new(crate::preview::Preview::default()))

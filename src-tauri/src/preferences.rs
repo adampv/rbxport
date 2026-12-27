@@ -7,6 +7,8 @@
 //! here reaches the main window through its `storage` event.
 
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+#[cfg(mobile)]
+use crate::mobile::compat::*;
 
 use crate::error::{AppError, AppResult, ErrorKind};
 
