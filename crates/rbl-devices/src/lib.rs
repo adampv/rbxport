@@ -82,11 +82,18 @@ pub fn list() -> Vec<Device> {
     devices_from(&sysinfo::Disks::new_with_refreshed_list())
 }
 
+/// The drives picked on an iPad, where an app may not list the disks itself.
+#[cfg(target_os = "ios")]
+pub mod ipad;
+#[cfg(target_os = "ios")]
+use ipad::devices_from;
+
 /// The offerable volumes among what one refresh of the disk list found.
 ///
 /// Split from [`list`] so the Explorer can name the system volume from the
 /// same refresh: one costs tens of milliseconds, and up to seconds while a
 /// card reader wakes [OBS].
+#[cfg(not(target_os = "ios"))]
 fn devices_from(disks: &sysinfo::Disks) -> Vec<Device> {
     devices_from_entries(survey::entries_from(disks))
 }
@@ -115,7 +122,7 @@ fn devices_from_entries(entries: Vec<survey::DiskEntry>) -> Vec<Device> {
 /// one refresh. Under [`FAKE_VOLUMES`] there are no real disks to report.
 #[must_use]
 pub fn list_surveyed() -> (Vec<Device>, Vec<survey::DiskDecision>) {
-    if std::env::var_os(FAKE_VOLUMES).is_some() {
+    if cfg!(target_os = "ios") || std::env::var_os(FAKE_VOLUMES).is_some() {
         return (list(), Vec::new());
     }
     let disks = sysinfo::Disks::new_with_refreshed_list();
