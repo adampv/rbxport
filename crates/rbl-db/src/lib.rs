@@ -519,6 +519,9 @@ pub fn cloud_contents_root() -> Option<PathBuf> {
     Some(PathBuf::from(dropbox::local_public_path()?).join("rekordbox"))
 }
 
+/// The app's own folder on an iPad, whose path changes with every app update.
+pub mod app_folder;
+
 /// rekordbox's drive substitution for a library kept on an external drive.
 ///
 /// [OBS 7.2.x macOS arm64, static] `djmdProperty` holds `BaseDBDrive` and
@@ -689,6 +692,9 @@ impl Library {
     /// it opens this library ([`current_drive`]). Read-only: the stored
     /// value is not updated.
     pub fn drive_mapping(&self) -> Option<DriveMapping> {
+        if let Some(folder) = app_folder::current() {
+            return DriveMapping::new(app_folder::STAND_IN, &folder);
+        }
         let (base, stored): (Option<String>, Option<String>) = self
             .conn
             .query_row("SELECT BaseDBDrive, CurrentDBDrive FROM djmdProperty", [], |r| Ok((r.get(0)?, r.get(1)?)))
