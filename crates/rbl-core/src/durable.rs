@@ -468,19 +468,19 @@ fn root_unchanged(root: &Path, expected: &same_file::Handle) -> std::io::Result<
     Ok(*expected == current || fat_root_inode_drifted(root, expected, &current))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 fn fat_root_inode_drifted(root: &Path, expected: &same_file::Handle, current: &same_file::Handle) -> bool {
     expected.dev() == current.dev() && is_fat_mount_root(root)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 fn fat_root_inode_drifted(_root: &Path, _expected: &same_file::Handle, _current: &same_file::Handle) -> bool {
     false
 }
 
 /// Whether `root` is the mount point of a FAT volume, as `statfs` reports it
 /// for the volume holding `root` (not a folder inside one).
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 fn is_fat_mount_root(root: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
     if crate::file_system::of(root) != crate::file_system::FileSystem::Fat {
@@ -496,7 +496,7 @@ fn is_fat_mount_root(root: &Path) -> bool {
 /// byte of 0x80 or more must survive, or a volume named `DJ Müsic` would be
 /// cut short and never match its own mount root. Bytes after the first NUL
 /// are ignored; with no NUL the whole buffer is used.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 fn mount_path_bytes(raw: &[std::ffi::c_char]) -> Vec<u8> {
     raw.iter().map(|c| u8::from_ne_bytes(c.to_ne_bytes())).take_while(|b| *b != 0).collect()
 }
@@ -548,7 +548,7 @@ pub fn file_identity_at(path: &Path) -> std::io::Result<FileIdentity> {
 pub fn volume_revision_identity(root: &Path) -> std::io::Result<FileIdentity> {
     let handle = same_file::Handle::from_path(root)?;
     let identity = file_identity(handle.as_file())?;
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     if is_fat_mount_root(root) {
         return Ok(FileIdentity(identity.0, 0));
     }
