@@ -49,7 +49,7 @@ fn a_good_stick_is_ready_and_nothing_is_written_to_it() {
 #[test]
 fn every_kind_of_damage_is_found() {
     type Damage = fn(&Path);
-    let cases: [(&str, Damage, &[&str]); 15] = [
+    let cases: [(&str, Damage, &[&str]); 17] = [
         // A WAV has no checksum of its own: only the export's record shows this.
         ("one byte of a song", |root| flip(&find(root, "one.wav")), &["changed-song"]),
         ("a song cut short", |root| cut(&find(root, "two.mp3"), 20_000), &["changed-song", "cut-off", "wrong-size"]),
@@ -80,6 +80,8 @@ fn every_kind_of_damage_is_found() {
             bytes[path + 1] = b'0';
             std::fs::write(library, bytes).unwrap();
         }, &["changed-library", "libraries-disagree", "missing-song", "wrong-analysis"]),
+        ("a lost record", |root| std::fs::remove_file(find(root, "manifest.json")).unwrap(), &["no-record"]),
+        ("an emptied record", |root| cut(&find(root, "manifest.json"), 0), &["no-record"]),
         ("an export that stopped half way", |root| std::fs::create_dir(root.join(".rbxport-publication")).unwrap(), &["unfinished-export"]),
         ("an export that stopped while it copied", |root| std::fs::create_dir(root.join(".rbxport-staging-1a2b")).unwrap(), &["stopped-export"]),
         ("both kinds of library folder", |root| {

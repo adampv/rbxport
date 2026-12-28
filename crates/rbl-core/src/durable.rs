@@ -6,6 +6,7 @@ use std::time::Duration;
 
 mod half_done;
 mod staged_sync;
+pub use half_done::clear_the_first_folders;
 
 /// Flushes a directory's entries to the device, with [`flush`].
 ///
@@ -297,6 +298,7 @@ fn at<'a>(action: &'static str, path: &'a Path) -> impl FnOnce(std::io::Error) -
 
 pub fn create_dir_all(path: impl AsRef<Path>) -> std::io::Result<()> {
     let path = path.as_ref();
+    let _ = half_done::clear_the_way_in_a_library(path);
     let mut missing = Vec::new();
     let mut at = path;
     while !at.exists() {
@@ -1397,6 +1399,7 @@ impl Publication {
         let rollback_journals = rollback_journal_guards(journal, &entries);
         check_rollback_journal_guards(root, &rollback_journals)?;
         let moves = Self::moves(journal)?;
+        if mode == FinishMode::Replay { half_done::settle(root, journal, &entries, &moves, false)?; }
         let incomplete = journal.join(".incomplete");
         if incomplete.try_exists()? {
             return Err(std::io::Error::other(format!(
@@ -1405,7 +1408,6 @@ impl Publication {
             )));
         }
         if mode == FinishMode::Replay {
-            half_done::settle(root, journal, &entries, &moves, false)?;
             check_external_changes(root, journal, &entries)?;
             half_done::refuse_lost(root, journal, &entries, &moves)?;
         }
@@ -1670,6 +1672,8 @@ fn remove_leftovers(root: &Path) {
         let ours = name.to_str().is_some_and(|n| n.starts_with(STAGE_PREFIX) || n.starts_with(RETIRED_PREFIX));
         if ours && entry.file_type().is_ok_and(|t| t.is_dir()) {
             let _ = remove_tree(&entry.path());
+        } else if ours {
+            let _ = half_done::clear_the_way(root, &entry.path());
         }
     }
 }

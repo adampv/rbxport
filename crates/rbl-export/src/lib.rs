@@ -1656,6 +1656,8 @@ pub fn check_my_tags_before_recovery(
 ) -> Result<()> {
     if let Some(volume) = bound { volume.check(destination)?; }
     ext_pdb::check(my_tags).map_err(ExportError::Conflict)?;
+    // The one thing that changes here: an empty file that is left of a folder goes (docs/ipad/stick-safety.md).
+    rbl_core::durable::clear_the_first_folders(destination)?;
     check_settled_my_tags(destination, my_tags)
 }
 

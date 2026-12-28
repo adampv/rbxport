@@ -47,7 +47,8 @@ pub(super) fn read(root: &Path, options: &Options<'_>, reader: &mut Reader, repo
     let record = Manifest::load(copy.path());
     match &record {
         Some(record) => receipts(root, record, options, reader, report),
-        None => report.add(Level::Warning, "no-record", rbl_export::manifest::MANIFEST_PATH, "RBXport's record of the export is missing or damaged, so the songs cannot be compared with what was copied."),
+        // Not a warning: a song with a damaged middle can still decode to its end.
+        None => report.add(Level::Error, "no-record", rbl_export::manifest::MANIFEST_PATH, "RBXport's record of the export is missing or damaged. Without it nobody can tell whether the songs are still what was copied. Sync to this stick again."),
     }
     let mut library = Library { songs: Vec::new(), playlists: 0, playlist_entries: 0, record, cues: BTreeMap::new() };
     let classic = classic(copy.path(), name, report);

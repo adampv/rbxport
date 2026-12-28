@@ -51,9 +51,9 @@ jobs:
     needs: page
     if: ${{ !github.event.repository.private }}
     name: app (${{ matrix.for }})
-    # With Xcode 26.6. GitHub also has xcode-27 machines, but at first none was free within 15 minutes, and then
-    # GitHub cancels the job.
-    runs-on: macos-26
+    # GitHub cancels a job that gets no Mac within 15 minutes, and there are few free ones of each kind. So every
+    # job of this fork asks for another kind.
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -62,17 +62,22 @@ jobs:
           - for: simulator
             target: aarch64-sim
             rust: aarch64-apple-ios-sim
+            mac: macos-15
+            xcode: "26.3"
           # Compiles and links for a real iPad. Installing it there needs a signature, so that part is
           # done on a Mac with an Apple account.
           - for: iPad
             target: aarch64
             rust: aarch64-apple-ios
+            mac: macos-26
+            xcode: "26.6"
     env:
       # Line numbers in crash reports, without the rest of the debug data, which would fill the disk.
       # Not 0: the Swift parts would then be built for release, and Xcode 27 cannot link those with
       # Tauri before 2.12.3. This way the job also works on a Mac with Xcode 27.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       HOMEBREW_NO_AUTO_UPDATE: 1
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -87,7 +92,7 @@ jobs:
       - run: rustup toolchain install --profile minimal && rustup target add ${{ matrix.rust }} # version: rust-toolchain.toml
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ matrix.target }}
+          key: ${{ matrix.target }}-${{ matrix.xcode }}
           cache-on-failure: true
           save-if: ${{ github.event_name != 'pull_request' }}
 
