@@ -381,7 +381,7 @@ pub(crate) fn pre_sync_core(databases: &BTreeMap<String, Option<String>>) -> boo
 pub fn content_digest(path: &Path) -> std::io::Result<Option<String>> {
     let mut file = match std::fs::File::open(path) {
         Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => return Ok(None),
         Err(e) => return Err(e),
     };
     let before = revision_fresh(path)?;

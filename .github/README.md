@@ -15,8 +15,9 @@ what lets every new rbxport release be merged in.
 
 | Branch | What it is |
 | --- | --- |
-| `main` | An exact copy of upstream's `main`. Nobody edits it. |
-| `ipad` | The iPad version. Every iPad change goes here. |
+| `main` | A copy of upstream's `main`. Nobody edits it, and the update job does not need it. |
+| `ipad` | The iPad version |
+| `draft/...` | iPad work that still has to be tried on a real iPad |
 | `sync/v...` | A short-lived branch that merges one upstream release |
 
 ## What is here
@@ -27,12 +28,16 @@ what lets every new rbxport release be merged in.
 | Starting without desktop windows and menus | `src-tauri/src/mobile/`, `src-tauri/tauri.ios.conf.json` |
 | Finding songs again after an app update | `crates/rbl-db/src/app_folder.rs` |
 | The list of picked USB drives | `crates/rbl-devices/src/ipad.rs` |
+| Repair of a stick that was pulled out during a save | `crates/rbl-core/src/durable/half_done.rs` |
 | Check of a finished stick: will every song on it play? Also runs on a computer today | `crates/rbl-stickcheck/` |
+| A stand-in player, to try PRO DJ LINK without one | `crates/rbl-link/examples/link_standin.rs` |
 | Build on GitHub's Macs, with a start in a simulated iPad | `.github/workflows/ipad-build.yml` |
 | Daily look for a new upstream release, offered as a pull request with a report | `.github/workflows/ipad-update.yml` |
 
 - [Rules for iPad code](../docs/ipad/README.md)
 - [Building the app and putting it on your own iPad](../docs/ipad/building.md)
+- [What keeps a USB stick whole](../docs/ipad/stick-safety.md)
+- [Trying PRO DJ LINK without a player](../docs/ipad/link-test.md)
 - [Bringing over an upstream release](../docs/ipad/updating.md)
 
 ## Licence

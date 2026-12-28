@@ -494,11 +494,11 @@ fn whatever_happens_together_the_next_save_can_start_and_nothing_is_kept_quiet()
         stick.publish(Some(pull));
         if dice.roll(3) == 0 {
             let back = (dice.roll(moves_of(files)), all[dice.roll(all.len())]);
-            if stick.repair().is_err() || !stick.journal().exists() { continue; }
+            if stick.repair().is_err() || !stick.journal().exists() { stick.comes_back(); continue; }
             put(&stick.journal(), ".rollback", "1");
             PULL.set(Some(back));
             let _ = if dice.roll(2) == 0 { Publication::rollback_at(stick.root(), &stick.journal()) } else { go_back(stick.root(), &stick.journal()) };
-            if PULL.take().is_some() || !stick.journal().exists() { continue; }
+            if PULL.take().is_some() || !stick.journal().exists() { stick.comes_back(); continue; }
             write!(story, ", back {back:?}").unwrap();
         }
         for _ in 0..dice.roll(4) {
@@ -515,7 +515,7 @@ fn whatever_happens_together_the_next_save_can_start_and_nothing_is_kept_quiet()
             write!(story, ", again {again:?}").unwrap();
             if IPAD.contains(&again.1) { assert_eq!(stick.best().0, before.0, "{pull:?} {story}"); }
         }
-        if stick.journal().exists() { stick.check(&format!("{pull:?} {story}")); }
+        if stick.journal().exists() { stick.check(&format!("{pull:?} {story}")); } else { stick.comes_back(); }
     }
 }
 

@@ -77,7 +77,7 @@ fn converted_audio_path(
             Ok(metadata) => metadata.is_file() && previous.is_some_and(|old| {
                 old.audio == audio && same_copy(old.copy_stamp, Some(source_stamp(&metadata)))
             }),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+            Err(error) if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => true,
             Err(error) if is_device_gone(&error) => return Err(ExportError::DeviceGone),
             Err(error) => return Err(error.into()),
         };

@@ -1018,7 +1018,7 @@ fn files_equal(a: &Path, b: &Path) -> std::io::Result<bool> {
 fn files_equal_observed(a_path: &Path, b_path: &Path, progress: &mut dyn FnMut(u64, u64) -> bool) -> std::io::Result<bool> {
     use std::io::Read;
     let mut a = std::fs::File::open(a_path)?;
-    let mut b = match std::fs::File::open(b_path) { Ok(f) => f, Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false), Err(e) => return Err(e) };
+    let mut b = match std::fs::File::open(b_path) { Ok(f) => f, Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => return Ok(false), Err(e) => return Err(e) };
     if a.metadata()?.len() != b.metadata()?.len() { return Ok(false); }
     let total = a.metadata()?.len(); let mut done = 0;
     let mut left = vec![0_u8; 65536]; let mut right = vec![0_u8; 65536];

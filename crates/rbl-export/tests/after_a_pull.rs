@@ -14,13 +14,24 @@ const CATALOG: &str = "PIONEER/rekordbox/export.pdb";
 /// Songs, each by an artist and on an album of its own.
 struct Music(tempfile::TempDir);
 
+/// 4096 bytes that every player can play.
+fn short_song(n: u32) -> Vec<u8> {
+    let number = u32::to_le_bytes;
+    let mut song = [
+        &b"RIFF"[..], &number(4088), b"WAVEfmt ", &number(16), &[1, 0, 2, 0], &number(44_100), &number(176_400), &[4, 0, 16, 0],
+        b"data", &number(4052),
+    ].concat();
+    song.resize(4096, u8::try_from(n % 250).unwrap());
+    song
+}
+
 impl Music {
     fn new() -> Self { Self(tempfile::tempdir().unwrap()) }
 
     fn songs(&self, songs: u32) -> Vec<SourceTrack> {
         (1..=songs).map(|n| {
-            let source_path = self.0.path().join(format!("{n}.mp3"));
-            if !source_path.exists() { fs::write(&source_path, [u8::try_from(n % 250).unwrap(); 4096]).unwrap(); }
+            let source_path = self.0.path().join(format!("{n}.wav"));
+            if !source_path.exists() { fs::write(&source_path, short_song(n)).unwrap(); }
             SourceTrack {
                 source_path,
                 title: format!("Song {n}"), artist: format!("Artist {n}"), album: format!("Album {n}"),
@@ -96,7 +107,7 @@ fn a_file_with_contents_where_a_folder_belongs_is_left_alone() {
 fn the_next_save_brings_back_a_lost_song() {
     let (stick, music) = (common::stick(), Music::new());
     music.save(stick.path(), 3).unwrap();
-    let lost = stick.path().join("Contents/Artist 2/Album 2/2.mp3");
+    let lost = stick.path().join("Contents/Artist 2/Album 2/2.wav");
     fs::remove_file(&lost).unwrap();
     assert!(!rbl_export::verify(stick.path()).unwrap().is_ok());
 
@@ -112,25 +123,47 @@ fn folders(root: &Path, at: &Path) -> Vec<PathBuf> {
     below.flat_map(|path| [vec![path.strip_prefix(root).unwrap().to_owned()], folders(root, &path)].concat()).collect()
 }
 
-/// The folders of new songs are made before the swap. One that was cut then is an empty file.
+/// A save makes the folders of everything that is new before the swap. One that was cut then is an empty file.
 #[test]
 fn a_cut_folder_does_not_stop_the_next_save() {
     let (whole, stick, music) = (common::stick(), common::stick(), Music::new());
-    music.save(whole.path(), 2).unwrap();
     music.save(stick.path(), 1).unwrap();
+    music.save(whole.path(), 1).unwrap();
+    // One song by another artist, one that has to be converted, covers, and the list for the XDJ-R1.
+    let cache = rbl_export::cache::PreparationCache::new(music.0.path().join("cache"));
+    let options = rbl_export::ExportOptions {
+        compatibility: Some(rbl_export::CompatibilityFormat::Mp3), cache: Some(&cache), xdj_r1_support: true, ..Default::default()
+    };
+    let mut songs = music.songs(3);
+    songs[0].artist = "Another Artist".into();
+    songs[2].source_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rbl-audio/tests/fixtures/stereo-96k.flac");
+    for (n, song) in songs.iter_mut().enumerate() {
+        let cover = music.0.path().join(format!("{n}.jpg"));
+        image::RgbImage::from_pixel(8, 8, image::Rgb([u8::try_from(80 * n).unwrap(); 3])).save(&cover).unwrap();
+        song.artwork = Some(cover);
+    }
+    let save = |stick: &Path| rbl_export::export_with_options(stick, &songs, &[], &[], &options, &mut |_| {});
+    save(whole.path()).unwrap();
+
     let new: Vec<_> = folders(whole.path(), whole.path()).into_iter().filter(|folder| !stick.path().join(folder).exists()).collect();
-    assert!(new.len() > 2, "{new:?}");
+    for folder in ["Contents/Another Artist/Album 1", "Contents/Artist 3/Album 3", "PIONEER/Artwork/00001", "PIONEER/DBH"] {
+        assert!(new.contains(&folder.into()), "{folder} is not one of {new:?}");
+    }
+    let mut stuck = Vec::new();
     for cut in new {
         let stick = common::stick();
         music.save(stick.path(), 1).unwrap();
         fs::create_dir_all(stick.path().join(&cut).parent().unwrap()).unwrap();
         fs::write(stick.path().join(&cut), "").unwrap();
         let about = format!("{} cut", cut.display());
-        rbl_export::plan::preview(stick.path(), &music.songs(2), &[], &[], &rbl_export::ExportOptions::default())
-            .unwrap_or_else(|error| panic!("{about}, estimate: {error}"));
-        music.save(stick.path(), 2).unwrap_or_else(|error| panic!("{about}: {error}"));
-        assert_whole(stick.path(), 2, &about);
+        if let Err(error) = rbl_export::plan::preview(stick.path(), &songs, &[], &[], &options) { stuck.push(format!("{about}, estimate: {error}")); }
+        match save(stick.path()) {
+            Ok(report) if report.tracks == 3 && report.failed.is_empty() && report.skipped.is_empty() => assert_whole(stick.path(), 3, &about),
+            Ok(report) => stuck.push(format!("{about}: {:?} {:?}", report.failed, report.skipped)),
+            Err(error) => stuck.push(format!("{about}: {error}")),
+        }
     }
+    assert!(stuck.is_empty(), "{stuck:#?}");
 }
 
 /// Newer players keep their database with `SQLite`, whose journal stays behind when they lose the stick.
