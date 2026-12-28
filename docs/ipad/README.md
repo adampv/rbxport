@@ -1,0 +1,37 @@
+# Rules for the iPad version
+
+The goal is an iPad app that takes in every upstream release with little work. These rules serve that goal.
+
+## Writing iPad code
+
+1. **New files first.** iPad code lives in its own files: `src/ipad/`, `src-tauri/src/mobile/`, and new
+   files next to the engine code they belong to.
+2. **No edits to upstream's interface.** `vite.ipad.config.ts` swaps whole modules for the iPad build, and
+   `src/ipad/ipad.css` restyles upstream's components by their class names.
+3. **Small hooks in the engine**, only where there is no other way. Put a hook in a spot that upstream
+   rarely edits. Two hooks conflicted in a trial merge until they were moved.
+4. **No tidying of upstream code.** No renames, no reformatting.
+5. **General bugs belong upstream.** Its `CONTRIBUTING.md` says how to offer a fix. A fix that is needed
+   here first can be taken early, see [updating.md](updating.md).
+
+## The real risk is silence
+
+iPadOS is `target_os = "ios"`. A rule that upstream writes for `target_os = "macos"` merges without a
+conflict, compiles, and then does nothing on an iPad. It has happened: v1.14.0 added FAT32 protection for
+macOS only.
+
+So after every merge, read the output of `scripts/ipad-update-report.py`. It lists new macOS-only rules, new
+windows and new commands. It also fails when one of the names the iPad layer relies on has gone.
+
+Rust's `target_vendor = "apple"` covers macOS and iPadOS together. Prefer it in new code that both need.
+
+## Checking a change
+
+```sh
+pnpm exec tsc --noEmit
+pnpm exec eslint src/ipad --max-warnings 0
+pnpm exec vite build --config vite.ipad.config.ts
+cargo test --workspace
+```
+
+The desktop app has to keep working too. It never compiles the iPad files.
