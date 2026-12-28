@@ -340,6 +340,8 @@ pub(crate) fn check_publication_catalogs(
     root: &Path, name: &str, preferred_root: Option<crate::ExportRoot>, initial: &BTreeMap<String, Option<String>>,
     expected_checkpoint: Option<&str>, cancelled: &dyn Fn() -> bool,
 ) -> Result<()> {
+    // On an iPad this question waits until the person is back, and a player may have had the stick in the meantime.
+    if cancelled() { return Err(crate::ExportError::Cancelled); }
     let one = format!("{name}/rekordbox/exportLibrary.db");
     let mut current = database_signatures(root, name, false)?;
     normalize_publication_signatures(&mut current, &one);

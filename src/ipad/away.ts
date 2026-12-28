@@ -18,22 +18,44 @@ export function tellWaiting(tracks: WaitingTrack[], atOnce: number): void {
   void invoke("ipad_analysis_waiting", { tracks, atOnce });
 }
 
+/** Null when nothing runs. */
+export type Leaving = { may: boolean; stick: boolean } | null;
+
+/** Says whether the person may use other apps while something runs. */
+export function tellPerson(leaving: Leaving): void {
+  document.getElementById("ipad-away")?.remove();
+  if (!leaving) return;
+  const line = document.createElement("div");
+  line.id = "ipad-away";
+  line.setAttribute("role", "status");
+  if (leaving.may) line.textContent = leaving.stick ? "You can use other apps. Leave the stick plugged in: rbxport calls you back for the last step." : "You can use other apps.";
+  else line.textContent = leaving.stick ? "Stay in rbxport until the stick is finished." : "Stay in rbxport until this is finished.";
+  document.body.appendChild(line);
+}
+
+// Not a variable: iPadOS can end the page's process while the person is away, and Tauri then loads the page again.
+const LINK = "ipad.link";
+type LinkSettings = Parameters<Backend["startLinkExport"]>;
+
 export function awayBackend(upstream: Backend): Partial<Backend> {
-  let link: Parameters<Backend["startLinkExport"]> | null = null;
-  // A new page knows nothing of an older one's list.
+  // A new page knows nothing of an older one's list, so tracks that were still waiting have to be added again.
   tellWaiting([], 1);
+  void listen<Leaving>("ipad:may-leave", ({ payload }) => { tellPerson(payload); });
   // The engine ends LINK shortly before iPadOS pauses the app, and says so when the person is back.
-  void listen("ipad:start-link", () => { if (link) void upstream.startLinkExport(...link); });
+  void listen("ipad:start-link", () => {
+    const link = localStorage.getItem(LINK);
+    if (link !== null) void upstream.startLinkExport(...(JSON.parse(link) as LinkSettings));
+  });
   return {
     // Answers at once for a track the engine did while the page was asleep.
     analyseTrack: (trackId, mode = "rbxport", settings, keyTag, drawing, keyDisplay) =>
       invoke<AnalysisResult>("ipad_analyse_track", { trackId, mode, settings, keyTag, drawing, keyDisplay }),
     startLinkExport: (...args) => {
-      link = args;
+      localStorage.setItem(LINK, JSON.stringify(args));
       return upstream.startLinkExport(...args);
     },
     stopLinkExport: () => {
-      link = null;
+      localStorage.removeItem(LINK);
       return upstream.stopLinkExport();
     },
   };

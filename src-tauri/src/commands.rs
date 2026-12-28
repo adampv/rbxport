@@ -2499,6 +2499,7 @@ struct ExportReservation<R: tauri::Runtime> {
     xdj_r1_support: bool,
     preserve_automatic_sync: bool,
     catalog_revision: Option<String>,
+    _awake: rbl_devices::awake::KeepAwake,
 }
 
 impl<R: tauri::Runtime> ExportReservation<R> {
@@ -2661,7 +2662,12 @@ fn reserve_export<R: tauri::Runtime>(
     jobs.insert(path.clone(), progress.clone());
     drop(jobs); drop(controls);
     let _ = tauri::Emitter::emit(app, "export:progress", progress);
-    Ok(ExportReservation { app: app.clone(), path, id, cancel, started: std::time::Instant::now(), volume: Some(volume), verify_all: false, xdj_r1_support: false, preserve_automatic_sync: false, catalog_revision: None })
+    // rekordbox keeps the computer from idle sleep while it runs, exports
+    // included. [ASSUME] Idle sleep part-way through a long sync may also
+    // cut the stick off under the writes; that is not established.
+    // From here on, because an unfinished save is repaired before the export proper.
+    let awake = rbl_devices::awake::KeepAwake::new(&format!("RBXport is writing to {path}"));
+    Ok(ExportReservation { app: app.clone(), path, id, cancel, started: std::time::Instant::now(), volume: Some(volume), verify_all: false, xdj_r1_support: false, preserve_automatic_sync: false, catalog_revision: None, _awake: awake })
 }
 
 fn set_export_stage<R: tauri::Runtime>(app: &tauri::AppHandle<R>, destination: &std::path::Path, state: &'static str) {
@@ -2815,10 +2821,6 @@ fn write_export_registered<R: tauri::Runtime>(
     reservation: &ExportReservation<R>,
 ) -> AppResult<ExportReportDto> {
     reservation.check(destination)?;
-    // rekordbox keeps the computer from idle sleep while it runs, exports
-    // included. [ASSUME] Idle sleep part-way through a long sync may also
-    // cut the stick off under the writes; that is not established.
-    let _awake = rbl_devices::awake::KeepAwake::new(&format!("RBXport is writing to {}", destination.display()));
     let total = u32::try_from(selection.tracks.len()).unwrap_or(u32::MAX);
     let path = destination.to_string_lossy().into_owned();
     let cancel = &reservation.cancel;

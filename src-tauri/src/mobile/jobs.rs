@@ -99,14 +99,20 @@ extern "C" fn from_ipados(event: i32) {
             lock(&AHEAD).page_sleeps(false);
             pause_link(app.clone());
         }
-        4 | 5 => { let _ = app.emit("ipad:may-leave", event == 4); }
+        4 | 5 => {
+            let stick = crate::commands::export_progress().iter().any(is_written);
+            let _ = app.emit("ipad:may-leave", serde_json::json!({ "may": event == 4, "stick": stick }));
+        }
         6 => how_far(),
+        7 => { let _ = app.emit("ipad:may-leave", ()); }
         _ => {}
     }
 }
 
 /// iPadOS takes the sockets away from a paused app, so LINK ends properly first and the players see it go.
 fn pause_link(app: AppHandle) {
+    // An app that plays is not paused.
+    if super::audio::playing() { return; }
     std::thread::spawn(move || {
         if let Some(session) = app.state::<Arc<AppState>>().set_link(None) {
             LINK_PAUSED.store(true, Ordering::Relaxed);
@@ -115,22 +121,38 @@ fn pause_link(app: AppHandle) {
     });
 }
 
-/// The engine calls this between two blocks of a stick write.
+/// The engine calls this between two blocks of a stick write. It asks for the last time while it saves what it has
+/// copied, which is already called "publishing". The swap follows at once, and nothing can hold that.
 pub fn hold(path: &str) {
-    let ready = || crate::commands::export_progress().iter().any(|job| job.path == path && job.state == "verifying");
+    let last = |job: &ExportProgressDto| job.path == path && matches!(job.state, "verifying" | "publishing");
+    let ready = || crate::commands::export_progress().iter().any(last);
     // SAFETY: takes nothing.
     GATE.wait(ready(), || unsafe { rbx_ask_to_return() });
+}
+
+fn is_written(job: &ExportProgressDto) -> bool { !matches!(job.state, "done" | "failed" | "cancelled") }
+
+/// What the card says about all sticks together: how far the slowest is. One that failed stays on the engine's list
+/// until the others are done.
+fn sticks(jobs: &[ExportProgressDto]) -> Option<(f64, String)> {
+    if !jobs.iter().any(is_written) && jobs.iter().any(|job| job.state == "failed") {
+        return Some((0.9, "One stick is not finished. Open rbxport".into()));
+    }
+    let counted = jobs.iter().filter(|job| !matches!(job.state, "failed" | "cancelled"));
+    counted.map(stick_progress).min_by(|a, b| a.0.total_cmp(&b.0))
 }
 
 /// How much of a stick write is done, and what the card says. The last step gets the last tenth.
 fn stick_progress(job: &ExportProgressDto) -> (f64, String) {
     let share = |done: u64, total: u64| if total == 0 { 0.0 } else { (done as f64 / total as f64).min(1.0) };
-    let tracks = share(job.tracks_done.into(), job.tracks_total.into());
+    // The engine counts in the other two fields at the start of a track, and not at all while files swap their names.
+    let (at, of) = if job.tracks_total == 0 && job.unit == "tracks" { (job.done, job.total) } else { (job.tracks_done, job.tracks_total) };
+    let copying = if of == 0 { "Copying".into() } else { format!("{at} of {of} tracks") };
     match job.state {
         "done" => (1.0, "Done".into()),
         "publishing" | "finalizing" => (0.9 + 0.09 * share(job.done.into(), job.total.into()), "Finishing. Keep the stick plugged in".into()),
         "database" | "verifying" => (0.9, "Open rbxport to finish".into()),
-        "copying" | "converting" => (0.05 + 0.85 * tracks, format!("{} of {} tracks", job.tracks_done, job.tracks_total)),
+        "copying" | "converting" => (0.05 + 0.85 * share(at.into(), of.into()), copying),
         _ => (0.02, "Preparing".into()),
     }
 }
@@ -140,9 +162,7 @@ fn how_far() {
         // SAFETY: Swift copies the text before it returns.
         unsafe { rbx_job_update(kind as i32, fraction, text(detail).as_ptr()) };
     };
-    // With several sticks the card shows the slowest.
-    let slowest = crate::commands::export_progress().iter().map(stick_progress).min_by(|a, b| a.0.total_cmp(&b.0));
-    if let Some((fraction, detail)) = slowest { tell(Kind::Stick, fraction, &detail); }
+    if let Some((fraction, detail)) = sticks(&crate::commands::export_progress()) { tell(Kind::Stick, fraction, &detail); }
     let (done, total) = lock(&AHEAD).counts();
     if total > 0 { tell(Kind::Analysis, done as f64 / total as f64, &format!("{done} of {total} tracks")); }
 }
@@ -196,6 +216,8 @@ pub async fn ipad_analyse_track(
         app.clone(), app.state(), app.state(), track_id.clone(), mode, settings, key_tag, drawing, key_display,
     ).await;
     lock(&AHEAD).answered(&track_id);
+    // A sleeping page does not start the next one. While it is awake, this finds nothing to do.
+    tauri::async_runtime::spawn(run_ahead(app));
     end_analysis_when_idle();
     answer
 }

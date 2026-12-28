@@ -26,6 +26,8 @@ final class BackgroundJobs {
         case mustStay = 5
         /// The engine answers with `rbx_job_update`.
         case howFar = 6
+        /// Nothing runs any more, so it does not matter whether the person leaves.
+        case allDone = 7
     }
 
     private struct Status { var title = "", detail = "", fraction = 0.0 }
@@ -53,8 +55,12 @@ final class BackgroundJobs {
     private init() {
         observe(UIApplication.didEnterBackgroundNotification) { $0.onEvent(.left) }
         observe(UIApplication.willEnterForegroundNotification) { $0.returned() }
-        // The system may have switched the idle timer back on in the meantime.
-        observe(UIApplication.didBecomeActiveNotification) { $0.keepScreenOn() }
+        observe(UIApplication.didBecomeActiveNotification) {
+            // The system may have switched the idle timer back on in the meantime.
+            $0.keepScreenOn()
+            // Not earlier: iPadOS refuses a task that is asked for before the app is in front.
+            $0.askForTask()
+        }
     }
 
     private func observe(_ name: Notification.Name, _ act: @escaping @MainActor (BackgroundJobs) -> Void) {
@@ -71,7 +77,8 @@ final class BackgroundJobs {
         status[kind] = Status(title: title)
         keepScreenOn()
         takeGrace()
-        askForTask()
+        // One task is enough for all jobs. The page says something else as soon as a stick is among them.
+        if systemTask == nil { askForTask() } else { onEvent(.mayLeave) }
         if kind == .stick {
             // iPadOS asks the person once and remembers the answer.
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
@@ -91,8 +98,11 @@ final class BackgroundJobs {
 
     func end(_ id: UInt64) {
         guard let kind = jobs.removeValue(forKey: id) else { return }
+        // After an error the reminder is still true.
+        if kind == .stick, !jobs.values.contains(.stick), status[.stick]?.fraction == 1 { forgetReminder() }
         endTaskIfIdle(success: status[kind]?.fraction == 1)
         guard jobs.isEmpty else { return }
+        onEvent(.allDone)
         keepScreenOn()
         ticker?.invalidate()
         ticker = nil
@@ -115,11 +125,16 @@ final class BackgroundJobs {
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "stick", content: note, trigger: nil))
     }
 
+    private func forgetReminder() {
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["stick"])
+    }
+
     // MARK: The system task, which people see as a card with a Stop button
 
     private func askForTask() {
-        guard #available(iOS 26, *), systemTask == nil, !asking, let kind = work.first, let now = status[kind],
+        guard systemTask == nil, !asking, let kind = work.first, let now = status[kind],
               let app = Bundle.main.bundleIdentifier else { return }
+        guard #available(iOS 26, *) else { return onEvent(.mustStay) }
         // A new identifier every time: registering one twice makes iPadOS close the app.
         let identifier = "\(app).work.\(UUID().uuidString)"
         asking = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { task in
@@ -166,14 +181,19 @@ final class BackgroundJobs {
     private func endTaskIfIdle(success: Bool) {
         guard work.isEmpty, let task = systemTask else { return }
         systemTask = nil
-        task.setTaskCompleted(success: success)
+        guard jobs.values.contains(.link), UIApplication.shared.applicationState == .background else {
+            return task.setTaskCompleted(success: success)
+        }
+        // LINK ran along on this task. Without it iPadOS may pause the app at once, so the players hear of it first.
+        onEvent(.timeIsUp)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { task.setTaskCompleted(success: success) }
     }
 
     private func expired() {
         guard let task = systemTask else { return }
         systemTask = nil
         // On screen the app runs on without a task, and its own Cancel button is there.
-        if UIApplication.shared.applicationState == .background { stopInTime() }
+        if UIApplication.shared.applicationState == .background { stopInTime() } else { onEvent(.mustStay) }
         // The engine stops at its next check, within a second or two. An app that does not answer is closed.
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { task.setTaskCompleted(success: false) }
     }
@@ -208,8 +228,8 @@ final class BackgroundJobs {
     private func returned() {
         timeIsUp = false
         held = 0
+        forgetReminder()
         if !jobs.isEmpty { takeGrace() }
-        askForTask()
         onEvent(.returned)
     }
 
