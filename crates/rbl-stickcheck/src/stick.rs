@@ -4,8 +4,8 @@ mod analysis;
 mod library;
 
 use crate::{
-    listing::NamesOnStick, names, players::{judge, Playable}, read::{export_hash_of, Reader, Sound}, size,
-    song::{self, Song}, work, Level, Options, Problem, Progress, Report,
+    listing::NamesOnStick, names, players::{advice, judge, Playable}, read::{export_hash_of, Reader, Sound}, size,
+    song::Song, work, Level, Options, Problem, Progress, Report,
 };
 use library::{Library, Listed};
 use rbl_core::file_system::FileSystem;
@@ -46,7 +46,7 @@ struct Looked {
 pub fn check_stick(root: &Path, options: &Options<'_>, progress: &mut dyn FnMut(&Progress) -> bool) -> Report {
     let started = Instant::now();
     let mut report = Report { folder: root.to_string_lossy().into_owned(), from_drive: options.from_drive, ..Report::default() };
-    let mut reader = Reader::new(options.from_drive);
+    let mut reader = Reader::new(options);
     if !root.is_dir() {
         report.add(Level::Error, "no-stick", "", "There is no such folder. Is the stick still plugged in?");
         return report;
@@ -163,9 +163,10 @@ fn look(taken: Taken, decode: bool) -> Looked {
             if let Some(source) = source {
                 like_original(&mut looked, &file, hash, record.as_ref(), &source);
             }
-            match sound {
-                Sound::Whole(bytes) => found_ms = whole(&mut looked, &listed, &file, bytes, decode),
-                Sound::Sum { size: held, .. } => add(&mut looked, Level::Note, "not-decoded", &file, format!("At {} it was compared by its checksum only.", size(held))),
+            let extension = file.rsplit_once('.').map_or("", |(_, extension)| extension);
+            match sound.inspect(extension, decode) {
+                Ok(song) => found_ms = hear(&mut looked, &listed, &file, song),
+                Err(error) => add(&mut looked, Level::Error, "unreadable", &file, format!("The stick does not give this file back: {error}.")),
             }
         }
     }
@@ -173,19 +174,17 @@ fn look(taken: Taken, decode: bool) -> Looked {
     looked
 }
 
-/// Listens to a song. Answers its length in milliseconds when it is whole.
-fn whole(looked: &mut Looked, listed: &Listed, file: &str, bytes: Vec<u8>, decode: bool) -> Option<u64> {
-    let extension = file.rsplit_once('.').map_or("", |(_, extension)| extension);
-    let song = song::inspect(bytes, extension, decode);
+/// Says what is wrong with a song. Answers its length in milliseconds when it is whole.
+fn hear(looked: &mut Looked, listed: &Listed, file: &str, song: Song) -> Option<u64> {
     for fault in &song.faults {
         add(looked, fault.level, fault.code, file, fault.text.clone());
     }
     match judge(&song.facts) {
         Playable::Everywhere => {}
-        Playable::NotOn(players) => add(looked, Level::Warning, "not-on-every-player", file, format!("{} at {} Hz is not played by {}.", song.facts.kind.name(), song.facts.rate, players.join(", "))),
+        Playable::NotOn(players) => add(looked, Level::Warning, "not-on-every-player", file, format!("{} at {} Hz is not played by {}. {}", song.facts.kind.name(), song.facts.rate, players.join(", "), advice(&song.facts))),
         Playable::Nowhere(why) => {
             if !song.faults.iter().any(|fault| matches!(fault.code, "empty" | "not-music")) {
-                add(looked, Level::Error, "unplayable-format", file, why);
+                add(looked, Level::Error, "unplayable-format", file, format!("{why} {}", advice(&song.facts)));
             }
         }
     }

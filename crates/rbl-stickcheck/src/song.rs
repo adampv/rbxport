@@ -5,12 +5,12 @@ mod mp3;
 
 use crate::{clock, size, Level};
 use serde::Serialize;
-use std::io::Cursor;
+use std::{fs::File, io::{self, Cursor, Read, Seek, SeekFrom}, path::Path};
 use symphonia::core::{
-    codecs::{DecoderOptions, CODEC_TYPE_NULL},
+    codecs::{DecoderOptions, CODEC_TYPE_ALAC, CODEC_TYPE_NULL},
     errors::Error as DecodeError,
     formats::FormatOptions,
-    io::MediaSourceStream,
+    io::{MediaSource, MediaSourceStream},
     meta::MetadataOptions,
     probe::Hint,
 };
@@ -138,6 +138,11 @@ fn ms(frames: u64, rate: u32) -> u64 {
     frames.saturating_mul(1000) / u64::from(rate.max(1))
 }
 
+fn walk(mut bytes: &[u8]) -> Option<mp3::Walk> {
+    let end = mp3::end_of_sound(bytes);
+    mp3::walk(&mut bytes, end)
+}
+
 /// Names the format from the first bytes, past any ID3 tag.
 fn sniff(bytes: &[u8]) -> Kind {
     let start = mp3::id3_len(bytes, 0);
@@ -157,29 +162,91 @@ fn sniff(bytes: &[u8]) -> Kind {
     if text.starts_with("<!doctype") || text.starts_with("<html") || text.starts_with("<?xml") {
         return Kind::WebPage;
     }
-    if mp3::walk(bytes).is_some() { Kind::Mp3 } else { Kind::Unknown }
+    if walk(bytes).is_some() { Kind::Mp3 } else { Kind::Unknown }
+}
+
+/// A song too long to hold in memory: its file, and the part of it that is held.
+pub(crate) struct Long {
+    file: File,
+    length: u64,
+    part: u64,
+    from: u64,
+    held: Vec<u8>,
+    failed: Option<io::Error>,
+}
+
+impl Long {
+    /// Holds at most `part` bytes at a time. That has to reach past the tags at the start, which may include a picture.
+    pub fn open(path: &Path, part: u64) -> io::Result<Self> {
+        let file = File::open(path)?;
+        let length = file.metadata()?.len();
+        let mut long = Self { file, length, part, from: 0, held: Vec::new(), failed: None };
+        long.hold(0)?;
+        Ok(long)
+    }
+
+    fn hold(&mut self, from: u64) -> io::Result<()> {
+        self.held.clear();
+        self.from = from;
+        self.file.seek(SeekFrom::Start(from))?;
+        (&mut self.file).take(self.part).read_to_end(&mut self.held)?;
+        Ok(())
+    }
+
+    /// Walks the frames of an MP3 from its first to its last.
+    fn walk(&mut self) -> io::Result<Option<mp3::Walk>> {
+        self.hold(self.length.saturating_sub(self.part))?;
+        let tags = self.held.len() - mp3::end_of_sound(&self.held);
+        let end = usize::try_from(self.length).map_err(io::Error::other)? - tags;
+        let walk = mp3::walk(self, end);
+        self.failed.take().map_or(Ok(walk), Err)
+    }
+}
+
+impl mp3::Bytes for Long {
+    fn at(&mut self, at: usize, count: usize) -> &[u8] {
+        let at = at as u64;
+        let ends = self.from + self.held.len() as u64;
+        let there = at >= self.from && (at + count as u64 <= ends || ends == self.length);
+        if !there && self.failed.is_none() {
+            self.failed = self.hold(at).err();
+        }
+        let skip = at.checked_sub(self.from).and_then(|skip| usize::try_from(skip).ok());
+        skip.and_then(|skip| self.held.get(skip..)).unwrap_or_default()
+    }
 }
 
 /// Looks at a whole song in memory. `extension` is the one its name has, and
 /// `decode` asks for every frame of sound to be decoded.
 #[must_use]
 pub fn inspect(bytes: Vec<u8>, extension: &str, decode: bool) -> Song {
-    // A damaged file may trip a decoder. That is an answer about this song,
-    // not a reason to stop looking at the others.
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| look(bytes, extension, decode))).unwrap_or_else(|_| {
+    guarded(|| look(bytes, None, extension, decode))
+}
+
+/// The same for one that is read from its file, piece by piece.
+pub(crate) fn inspect_long(mut long: Long, extension: &str, decode: bool) -> Song {
+    guarded(|| look(std::mem::take(&mut long.held), Some(long), extension, decode))
+}
+
+/// A damaged file may trip a decoder. That is an answer about this song, not
+/// a reason to stop looking at the others.
+fn guarded(look: impl FnOnce() -> Song) -> Song {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(look)).unwrap_or_else(|_| {
         let mut song = Song::default();
         song.fault(Level::Error, "damaged", "Damaged: the decoder gave up on it.");
         song
     })
 }
 
-fn look(bytes: Vec<u8>, extension: &str, decode: bool) -> Song {
+/// `bytes` is the whole song, or the start of a `long` one.
+fn look(bytes: Vec<u8>, mut long: Option<Long>, extension: &str, decode: bool) -> Song {
     let mut song = Song::default();
     if bytes.is_empty() {
         song.fault(Level::Error, "empty", "Empty: the file is 0 bytes long, there is no music in it.");
         return song;
     }
-    let length = bytes.len() as u64;
+    let length = long.as_ref().map_or(bytes.len() as u64, |long| long.length);
+    let mut cut_in_a_frame = false;
     let kind = sniff(&bytes);
     let extension = extension.to_ascii_lowercase();
     match kind {
@@ -187,7 +254,7 @@ fn look(bytes: Vec<u8>, extension: &str, decode: bool) -> Song {
             song.facts.kind = kind;
             let what = if kind == Kind::WebPage {
                 "it is a web page, as when a download needed a login".to_owned()
-            } else if bytes.iter().all(|byte| *byte == 0) {
+            } else if long.is_none() && bytes.iter().all(|byte| *byte == 0) {
                 "it is all zeros".to_owned()
             } else {
                 "no player can make sound of it".to_owned()
@@ -196,14 +263,23 @@ fn look(bytes: Vec<u8>, extension: &str, decode: bool) -> Song {
             return song;
         }
         Kind::Mp3 => {
-            if let Some(walk) = mp3::walk(&bytes) {
-                walk_faults(&mut song, &walk);
+            match long.as_mut().map_or_else(|| Ok(walk(&bytes)), Long::walk) {
+                Ok(Some(walk)) => {
+                    walk_faults(&mut song, &walk);
+                    cut_in_a_frame = walk.ends_in_a_frame;
+                }
+                Ok(None) => song.facts.kind = kind,
+                Err(error) => {
+                    song.facts.kind = kind;
+                    song.fault(Level::Error, "unreadable", format!("It cannot be read: {error}."));
+                }
             }
         }
-        Kind::Wav => song.facts = containers::wav(&bytes),
-        Kind::Aiff => song.facts = containers::aiff(&bytes),
-        Kind::Flac => song.facts = containers::flac(&bytes, mp3::id3_len(&bytes, 0)),
-        Kind::Aac if bytes.get(4..8) == Some(b"ftyp") => {
+        Kind::Wav => song.facts = containers::wav(&bytes, length),
+        Kind::Aiff => song.facts = containers::aiff(&bytes, length),
+        Kind::Flac => song.facts = containers::flac(&bytes, mp3::id3_len(&bytes, 0), length),
+        // The index of a long one may be at its end, where the decoder looks for it.
+        Kind::Aac if long.is_none() && bytes.get(4..8) == Some(b"ftyp") => {
             let (facts, broken) = containers::mp4(&bytes);
             song.facts = facts;
             if let Some(broken) = broken {
@@ -226,9 +302,16 @@ fn look(bytes: Vec<u8>, extension: &str, decode: bool) -> Song {
     let broken = song.faults.iter().any(|fault| fault.code == "cut-off");
     // Ogg is left alone: no player takes it, and that is already reported.
     if kind != Kind::Ogg && !broken && (decode || matches!(kind, Kind::Aac | Kind::Alac)) {
-        decode_faults(&mut song, bytes, &extension, decode);
+        let source: io::Result<Box<dyn MediaSource>> = match long {
+            Some(mut long) => long.file.rewind().map(|()| Box::new(long.file) as _),
+            None => Ok(Box::new(Cursor::new(bytes))),
+        };
+        match source {
+            Ok(source) => decode_faults(&mut song, source, &extension, decode),
+            Err(error) => song.fault(Level::Error, "unreadable", format!("It cannot be read: {error}.")),
+        }
     }
-    length_fault(&mut song);
+    length_fault(&mut song, cut_in_a_frame);
     song.one_cause();
     song
 }
@@ -249,14 +332,17 @@ fn walk_faults(song: &mut Song, walk: &mp3::Walk) {
         let at = clock(walk.first_junk_ms.unwrap_or(0));
         song.fault(level, "junk", format!("Damaged at {at}: {} there are not music. The sound will jump or stop.", size(walk.junk_bytes)));
     }
-    if walk.ends_in_a_frame && walk.promised_ms.is_none() {
-        song.fault(Level::Warning, "maybe-cut-off", format!("It stops in the middle of a frame at {}, so it may be cut off. The file does not say how long it should be: listen to the end.", clock(walk.found_ms)));
-    }
 }
 
 /// Compares the length found with the length the file promises.
-fn length_fault(song: &mut Song) {
-    let (Some(promised), Some(found)) = (song.facts.promised_ms, song.facts.found_ms) else { return };
+fn length_fault(song: &mut Song, cut_in_a_frame: bool) {
+    let Some(found) = song.facts.found_ms else { return };
+    let Some(promised) = song.facts.promised_ms else {
+        if cut_in_a_frame {
+            song.fault(Level::Warning, "maybe-cut-off", format!("It stops in the middle of a frame at {}, so it may be cut off. The file does not say how long it should be: listen to the end.", clock(found)));
+        }
+        return;
+    };
     let missing = promised.saturating_sub(found);
     if missing >= 1000 {
         song.fault(Level::Error, "cut-off", format!("Cut off: only {} of {} is there.", clock(found), clock(promised)));
@@ -278,13 +364,17 @@ struct Decoded {
     stopped: Option<String>,
 }
 
-fn decode_faults(song: &mut Song, bytes: Vec<u8>, extension: &str, all: bool) {
+fn decode_faults(song: &mut Song, source: Box<dyn MediaSource>, extension: &str, all: bool) {
     let kind = song.facts.kind;
-    match run(song, bytes, extension, all) {
-        Err(error) => song.fault(Level::Error, "unreadable", format!("It cannot be opened: {error}.")),
+    match run(song, source, extension, all) {
+        Err(error) => {
+            // Without it nothing says where the sound is.
+            let index = if matches!(kind, Kind::Aac | Kind::Alac) { " Its index may be missing, as in a download that was cut off." } else { "" };
+            song.fault(Level::Error, "unreadable", format!("It cannot be opened: {error}.{index}"));
+        }
         Ok(decoded) if all => {
             song.decoded = true;
-            if song.facts.rate > 0 && kind != Kind::Mp3 && !matches!(kind, Kind::Wav | Kind::Aiff) {
+            if song.facts.rate > 0 && song.facts.found_ms.is_none() && !song.facts.compressed {
                 song.facts.found_ms = Some(ms(decoded.frames, song.facts.rate));
             }
             if decoded.frames == 0 {
@@ -308,8 +398,8 @@ fn decode_faults(song: &mut Song, bytes: Vec<u8>, extension: &str, all: bool) {
 
 /// Opens the song, fills in the facts its headers left open, and decodes it
 /// when `all` is set.
-fn run(song: &mut Song, bytes: Vec<u8>, extension: &str, all: bool) -> Result<Decoded, String> {
-    let stream = MediaSourceStream::new(Box::new(Cursor::new(bytes)), symphonia::core::io::MediaSourceStreamOptions::default());
+fn run(song: &mut Song, source: Box<dyn MediaSource>, extension: &str, all: bool) -> Result<Decoded, String> {
+    let stream = MediaSourceStream::new(source, symphonia::core::io::MediaSourceStreamOptions::default());
     let mut hint = Hint::new();
     hint.with_extension(song.facts.kind.extensions().first().copied().unwrap_or(extension));
     let mut format = symphonia::default::get_probe()
@@ -323,6 +413,9 @@ fn run(song: &mut Song, bytes: Vec<u8>, extension: &str, all: bool) -> Result<De
     }
     if song.facts.channels == 0 {
         song.facts.channels = codec.channels.map_or(0, |channels| u32::try_from(channels.count()).unwrap_or(0));
+    }
+    if song.facts.kind == Kind::Aac && codec.codec == CODEC_TYPE_ALAC {
+        song.facts.kind = Kind::Alac;
     }
     if song.facts.kind == Kind::Alac && song.facts.bits == 0 {
         song.facts.bits = codec.bits_per_sample.or(codec.bits_per_coded_sample).unwrap_or(0);

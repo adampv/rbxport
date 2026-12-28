@@ -96,6 +96,8 @@ fn every_kind_of_damage_is_found() {
         let report = check(made.stick.path());
         assert_eq!(codes(&report, Level::Error), expected, "{what}: {:#?}", report.problems);
         assert_eq!(report.verdict(), Verdict::NotReady, "{what}");
+        let long = check_stick(made.stick.path(), &Options { hold: 4096, ..Options::default() }, &mut |_| true);
+        assert_eq!(codes(&long, Level::Error), expected, "{what}, as long songs: {:#?}", long.problems);
         assert_eq!(report.songs, match what { "both kinds of library folder" => 0, "a wrong path in the Device Library" => 4, _ => 3 }, "{what}");
         assert!(before == tree(made.stick.path()), "{what}: the check changed the stick");
     }

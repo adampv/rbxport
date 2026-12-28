@@ -55,14 +55,27 @@ impl Frame {
 }
 
 /// The first frame at or after `from` that another frame, or the end, follows.
-fn next_frame(bytes: &[u8], from: usize, end: usize, like: Option<Frame>) -> Option<usize> {
-    (from..end.saturating_sub(4)).find(|&at| {
-        bytes.get(at) == Some(&0xff)
-            && Frame::at(bytes, at).is_some_and(|frame| {
-                like.is_none_or(|like| like.continues(frame))
-                    && (at + frame.bytes == end || Frame::at(bytes, at + frame.bytes).is_some_and(|next| frame.continues(next)))
-            })
-    })
+fn next_frame(song: &mut impl Bytes, from: usize, end: usize, like: Option<Frame>) -> Option<usize> {
+    /// Longer than any frame and the header of the next one.
+    const TWO: usize = 4096;
+    let mut start = from;
+    while start + 4 < end {
+        let held = song.at(start, TWO);
+        // The last ones are looked at together with what comes after them.
+        let last = (held.len().saturating_sub(TWO) + 1).min(end - 4 - start);
+        let found = (0..last).find(|&at| {
+            held.get(at) == Some(&0xff)
+                && Frame::at(held, at).is_some_and(|frame| {
+                    like.is_none_or(|like| like.continues(frame))
+                        && (start + at + frame.bytes == end || Frame::at(held, at + frame.bytes).is_some_and(|next| frame.continues(next)))
+                })
+        });
+        if let Some(found) = found {
+            return Some(start + found);
+        }
+        start += last;
+    }
+    None
 }
 
 /// The length of the `ID3v2` tag at `at`, 0 when there is none.
@@ -74,7 +87,7 @@ pub(super) fn id3_len(bytes: &[u8], at: usize) -> usize {
 }
 
 /// Where the sound ends and the tags at the end of the file begin.
-fn end_of_sound(bytes: &[u8]) -> usize {
+pub(super) fn end_of_sound(bytes: &[u8]) -> usize {
     let mut end = bytes.len();
     loop {
         let before = end;
@@ -112,24 +125,35 @@ fn information(bytes: &[u8], at: usize, frame: Frame) -> Option<u32> {
     None
 }
 
-/// `None` when there is not a single pair of frames in the file.
-pub(super) fn walk(bytes: &[u8]) -> Option<Walk> {
-    let end = end_of_sound(bytes);
+/// Where a walk gets its bytes from.
+pub(super) trait Bytes {
+    /// What is held from `at` on: at least `count` bytes, or all there are.
+    fn at(&mut self, at: usize, count: usize) -> &[u8];
+}
+
+impl Bytes for &[u8] {
+    fn at(&mut self, at: usize, _count: usize) -> &[u8] {
+        self.get(at..).unwrap_or_default()
+    }
+}
+
+/// `None` when there is not a single pair of frames before `end`, where the sound ends.
+pub(super) fn walk(song: &mut impl Bytes, end: usize) -> Option<Walk> {
     let mut start = 0;
-    while let len @ 1.. = id3_len(bytes, start) {
+    while let len @ 1.. = id3_len(song.at(start, 10), 0) {
         start += len;
     }
-    let mut at = next_frame(bytes, start, end, None)?;
-    let first = Frame::at(bytes, at)?;
+    let mut at = next_frame(song, start, end, None)?;
+    let first = Frame::at(song.at(at, 4), 0)?;
     let time = |samples: u64| samples * 1000 / u64::from(first.rate);
     let mut walk = Walk { rate: first.rate, channels: first.channels, ..Walk::default() };
-    if let Some(frames) = information(bytes, at, first) {
+    if let Some(frames) = information(song.at(at, 64), 0, first) {
         walk.promised_ms = (frames > 0).then(|| time(u64::from(frames) * first.samples));
         at += first.bytes;
     }
     let (mut samples, mut sound) = (0_u64, 0_u64);
     while at < end {
-        match Frame::at(bytes, at).filter(|frame| first.continues(*frame)) {
+        match Frame::at(song.at(at, 4), 0).filter(|frame| first.continues(*frame)) {
             Some(frame) if at + frame.bytes > end => {
                 walk.ends_in_a_frame = true;
                 break;
@@ -140,8 +164,8 @@ pub(super) fn walk(bytes: &[u8]) -> Option<Walk> {
                 at += frame.bytes;
             }
             None => {
-                let tag = id3_len(bytes, at);
-                let next = next_frame(bytes, at + tag, end, Some(first));
+                let tag = id3_len(song.at(at, 10), 0);
+                let next = next_frame(song, at + tag, end, Some(first));
                 let resumes = next.unwrap_or(end);
                 // A tag in the middle is where two files were joined. Zeros up
                 // to the very end are padding, unless there is a lot of them.

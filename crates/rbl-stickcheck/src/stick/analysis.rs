@@ -37,26 +37,28 @@ pub(super) fn look(
     }
     let (mut dat, mut ext) = (None, None);
     for (extension, read) in files {
+        // By its path, because the songs' files are all called the same.
+        let its = format!("Its analysis file {}", Path::new(listed.analysis.trim_start_matches('/')).with_extension(extension).display());
         let bytes = match read {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                add(Level::Error, "missing-analysis", format!("Its .{extension} analysis file is missing from the stick, so waveform, beat grid or cues will not show."));
+                add(Level::Error, "missing-analysis", format!("{its} is missing from the stick, so waveform, beat grid or cues will not show."));
                 continue;
             }
             Err(error) => {
-                add(Level::Error, "unreadable", format!("The stick does not give its .{extension} analysis file back: {error}."));
+                add(Level::Error, "unreadable", format!("{its} cannot be read back from the stick: {error}."));
                 continue;
             }
         };
         let recorded = record.and_then(|record| record.analysis_hashes.get(extension));
         if recorded.is_some_and(|recorded| *recorded != export_hash(&bytes)) {
-            add(Level::Error, "changed-analysis", format!("Its .{extension} analysis file is not what the export wrote."));
+            add(Level::Error, "changed-analysis", format!("{its} is not what the export wrote."));
         }
         match rbl_anlz::parse(&bytes) {
-            Err(error) => add(Level::Error, "damaged-analysis", format!("Its .{extension} analysis file is damaged: {error}.")),
+            Err(error) => add(Level::Error, "damaged-analysis", format!("{its} is damaged: {error}.")),
             Ok(parsed) => {
                 if parsed.path().is_some_and(|path| path != listed.path) {
-                    add(Level::Error, "wrong-analysis", format!("Its .{extension} analysis file belongs to another song: {}.", parsed.path().unwrap_or_default()));
+                    add(Level::Error, "wrong-analysis", format!("{its} belongs to another song: {}.", parsed.path().unwrap_or_default()));
                 }
                 match extension {
                     "DAT" => dat = Some(parsed),

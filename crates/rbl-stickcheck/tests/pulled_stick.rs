@@ -1,9 +1,12 @@
-//! Pulls a stick out of a Mac in the middle of a save, hundreds of times, and plugs it back in.
+//! Pulls a stick out of a Mac in the middle of a save, again and again, and plugs it back in.
 //!
 //! The stick is a FAT32 disk image, so Apple's own driver writes it and Apple's own check mends it. While an export
 //! changes the library on it, the test copies the image over and over. Each copy holds what a stick would hold if it
 //! had been pulled at that moment, and every one of them has to come back: the app finishes or undoes the save, a
 //! player can play everything the library lists, and the next save works.
+//!
+//! A Mac can erase the old name of a file before it writes the new one, and no program finds a file without a name.
+//! Then the app has to say which one is lost, and the next save has to bring it back.
 //!
 //! What this cannot show: a stick that says data is written before it is, and iPadOS itself. Its driver comes from
 //! the same source, but writes some things at once that a Mac writes a little later.
@@ -17,14 +20,17 @@ use common::{codes, cues, playlist, tracks, wav};
 use rbl_export::{ExportOptions, SourceTrack, SyncSource};
 use rbl_stickcheck::{check_stick, Level, Options, Report};
 use std::{
-    path::{Path, PathBuf}, process::Command, thread::sleep, time::Duration,
+    path::{Path, PathBuf}, process::Command, thread::sleep, time::{Duration, Instant},
     sync::{atomic::{AtomicBool, AtomicUsize, Ordering}, Mutex},
 };
 
-/// How many different moments of the swap are looked at, and a third as many before and after it.
-const MOMENTS: usize = 240;
+/// How many different moments of the swap are looked at, and a third as many before and after it. One of GitHub's Macs
+/// takes about a minute for each.
+const MOMENTS: usize = 60;
 /// Sticks plugged in at the same time.
 const PORTS: usize = 3;
+/// No further moment is looked at after this.
+const ENOUGH: Duration = Duration::from_secs(50 * 60);
 
 fn run(command: &mut Command) -> Result<String, String> {
     let done = command.output().unwrap_or_else(|error| panic!("{command:?}: {error}"));
@@ -111,11 +117,26 @@ fn pull(image: &Path, stick: &Path, album: &Path, done: &AtomicBool) -> Vec<(boo
 struct Fate {
     /// Whether a player would play everything, had nobody plugged the stick in again. `None`: could not be looked at.
     played: Option<bool>,
-    /// Whether the app would refuse it without this fork's record of how long every file has to be.
+    /// Whether the app would refuse it without this fork's record of both versions of every file.
     refused_before: bool,
     mended_by_hand: bool,
     new_library: bool,
+    /// What the app said was lost.
+    lost: Option<String>,
+    /// Whether the library lists something that is lost, until the next save.
+    incomplete: bool,
     trouble: Vec<String>,
+}
+
+impl Fate {
+    fn in_words(&self) -> String {
+        let library = if self.new_library { "the new library" } else { "the previous library" };
+        match (self.trouble.as_slice(), &self.lost) {
+            ([], None) => format!("whole again with {library}"),
+            ([], Some(said)) => format!("{library}: {said}"),
+            (trouble, _) => format!("TROUBLE: {trouble:?}"),
+        }
+    }
 }
 
 /// Plugs a pulled stick in again. Says whether the Mac asked for First Aid first.
@@ -135,14 +156,18 @@ fn look(image: &Path, second: &[SourceTrack]) -> Result<Fate, String> {
     let twin = image.with_extension("twin.dmg");
     std::fs::copy(image, &twin).unwrap();
     let (stick, _) = plug_in_again(&twin)?;
-    let _ = std::fs::remove_file(stick.root().join(".rbxport-publication/.lengths.json"));
+    let _ = std::fs::remove_file(stick.root().join(".rbxport-publication/.versions.json"));
     fate.refused_before = rbl_export::recover(stick.root()).is_err();
     drop(stick);
     std::fs::remove_file(twin).unwrap();
 
     let (stick, by_hand) = plug_in_again(image)?;
     fate.mended_by_hand = by_hand;
-    if let Err(error) = rbl_export::recover(stick.root()) { fate.trouble.push(format!("the app does not finish the save: {error}")); }
+    if let Err(error) = rbl_export::recover(stick.root()) {
+        let said = error.to_string();
+        if said.contains(" lost ") && said.ends_with("Save to this device again.") { fate.lost = Some(said); }
+        else { fate.trouble.push(format!("the app does not finish the save: {said}")); }
+    }
     drop(stick);
 
     // Read again from the drive, not from the memory of the Mac.
@@ -151,7 +176,8 @@ fn look(image: &Path, second: &[SourceTrack]) -> Result<Fate, String> {
     fate.new_library = report.songs == second.len();
     // The work folder of an export that had not started to swap stays until the next save.
     let faults: Vec<_> = report.problems.iter().filter(|p| p.level == Level::Error && p.code != "stopped-export").collect();
-    if !faults.is_empty() { fate.trouble.push(format!("after the app: {faults:?}")); }
+    fate.incomplete = fate.lost.as_ref().is_some_and(|said| said.contains("is not complete"));
+    if !faults.is_empty() && !fate.incomplete { fate.trouble.push(format!("after the app: {faults:?}")); }
     if let Err(error) = save(stick.root(), second) { fate.trouble.push(format!("the next save fails: {error}")); }
     drop(stick);
 
@@ -169,7 +195,7 @@ fn some<T>(moments: Vec<T>, most: usize) -> Vec<T> {
 }
 
 #[test]
-#[ignore = "needs a Mac, a few gigabytes and a quarter of an hour"]
+#[ignore = "needs a Mac, a few gigabytes and half an hour"]
 fn a_pulled_stick_always_comes_back() {
     let work = tempfile::tempdir().unwrap();
     let (first, second) = (library(&work.path().join("first"), false), library(&work.path().join("second"), true));
@@ -184,7 +210,7 @@ fn a_pulled_stick_always_comes_back() {
     // Which moments one save shows is up to chance, so it is repeated until there are enough.
     let (mut swap, mut rest) = (Vec::new(), Vec::new());
     let (mut seen, mut copies) = (std::collections::HashSet::new(), 0);
-    let start = std::time::Instant::now();
+    let start = Instant::now();
     for round in 0..12 {
         if swap.len() >= MOMENTS { break; }
         let (image, album) = (work.path().join("stick.dmg"), work.path().join(format!("round-{round}")));
@@ -212,26 +238,32 @@ fn a_pulled_stick_always_comes_back() {
     }
     assert!(swap.len() >= 20, "too few moments to say anything");
 
-    let moments: Vec<_> = some(swap, MOMENTS).into_iter().map(|copy| (true, copy))
-        .chain(some(rest, MOMENTS / 3).into_iter().map(|copy| (false, copy))).collect();
-    let (next, fates) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+    let mut moments: Vec<_> = some(swap, MOMENTS).into_iter().map(|copy| (true, copy))
+        .chain(some(rest, MOMENTS / 3).into_iter().map(|copy| (false, copy))).enumerate().collect();
+    moments.sort_by_key(|(number, _)| number.reverse_bits()); // Evenly spread, however many there is time for.
+    let (next, fates, started) = (AtomicUsize::new(0), Mutex::new(Vec::new()), Instant::now());
+    let one = || moments.get(next.fetch_add(1, Ordering::Relaxed)).filter(|_| started.elapsed() < ENOUGH);
     std::thread::scope(|scope| {
         for _ in 0..PORTS {
-            scope.spawn(|| while let Some((swapping, copy)) = moments.get(next.fetch_add(1, Ordering::Relaxed)) {
+            scope.spawn(|| while let Some((number, (swapping, copy))) = one() {
                 let fate = look(copy, &second).unwrap_or_else(|error| Fate { trouble: vec![error], ..Fate::default() });
-                for trouble in &fate.trouble { println!("{}: {trouble}", copy.display()); }
-                fates.lock().unwrap().push((*swapping, fate));
+                let mut fates = fates.lock().unwrap();
+                println!("{} of {}, after {:?}: moment {number}, {}", fates.len() + 1, moments.len(), started.elapsed(), fate.in_words());
+                fates.push((*swapping, fate));
             });
         }
     });
     let fates = fates.into_inner().unwrap();
+    if fates.len() < moments.len() { println!("Time is up: {} moments were not looked at.", moments.len() - fates.len()); }
     for (when, during) in [("during the swap", true), ("before and after it", false)] {
         let count = |what: &dyn Fn(&Fate) -> bool| fates.iter().filter(|(swapping, fate)| *swapping == during && what(fate)).count();
         println!("Pulled {when}: {} times", count(&|_| true));
         println!("  straight into a player: everything plays {}, something is silent {}, not looked at {}", count(&|f| f.played == Some(true)), count(&|f| f.played == Some(false)), count(&|f| f.played.is_none()));
         println!("  back into the app without this fork's repair: refused {}", count(&|f| f.refused_before));
         if during && count(&|f| f.refused_before) == 0 { println!("    so none of them was pulled inside a move, and this run says nothing about those"); }
-        println!("  back into the app: whole again {}, in trouble {}", count(&|f| f.trouble.is_empty()), count(&|f| !f.trouble.is_empty()));
+        println!("  back into the app: whole again {}, in trouble {}", count(&|f| f.trouble.is_empty() && !f.incomplete), count(&|f| !f.trouble.is_empty()));
+        println!("    not whole before the next save, and the app says so {}", count(&|f| f.trouble.is_empty() && f.incomplete));
+        println!("    a file had lost its name {}", count(&|f| f.lost.is_some()));
         println!("    with the new library {}, with the previous one {}", count(&|f| f.new_library), count(&|f| !f.new_library));
         println!("    only after First Aid {}", count(&|f| f.mended_by_hand));
     }

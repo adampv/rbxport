@@ -1,6 +1,6 @@
 name: iPad stick
 
-# Pulls a stick out in the middle of a save, hundreds of times, and checks that every one of them comes back.
+# Pulls a stick out in the middle of a save, again and again, and checks that every one of them comes back.
 # One of GitHub's Macs does it, because Apple's own FAT32 driver has to write the stick. What that proves and
 # what it does not is in docs/ipad/stick-safety.md.
 #
