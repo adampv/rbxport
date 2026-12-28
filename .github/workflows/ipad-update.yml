@@ -1,0 +1,43 @@
+name: iPad update
+
+# Once a day: is there a new upstream release? Then merge it on a branch of its own and open a pull request
+# into ipad. scripts/ipad-update.sh does the work, and docs/ipad/updating.md describes it.
+
+on:
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Upstream release, such as v1.15.0. Empty means the newest one.
+        type: string
+
+permissions:
+  contents: read
+
+concurrency: ipad-update
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The token is a secret of this environment, which only the branch ipad may use. A secret of the whole
+    # repository could be read by every workflow file that arrives with a release.
+    environment: ipad-update
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ipad
+          fetch-depth: 0 # the merge needs the history
+          persist-credentials: false
+      - run: scripts/ipad-update.sh "$RELEASE"
+        env:
+          RELEASE: ${{ inputs.release }}
+          GH_TOKEN: ${{ secrets.IPAD_UPDATE_TOKEN }}
+          OUT: ${{ runner.temp }}/ipad-update
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ipad-update
+          path: ${{ runner.temp }}/ipad-update
+          if-no-files-found: ignore

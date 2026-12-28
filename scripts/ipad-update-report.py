@@ -98,8 +98,11 @@ def main():
     count = git("rev-list", "--count", f"{old}..{new}").stdout.strip()
     print(f"# iPad check: {old} to {new} ({count} upstream commits)")
     gone = show("Names that are gone", missing(new), "The iPad layer uses these. Find what replaced them before merging.")
-    show("New Mac-only rules in the engine", added(old, new, ["*.rs"], MAC_RUST),
+    show("New Mac-only rules in the engine", added(old, new, ["*.rs", ":!vendor"], MAC_RUST),
          "Decide for each line: should the iPad do this too?")
+    vendored = git("diff", "--name-only", old, new, "--", "vendor").stdout.splitlines()
+    show("Changed copies of other projects", sorted({"/".join(path.split("/")[:2]) for path in vendored}),
+         "Upstream keeps its own copy of these. Does the iPad build still use the parts it needs?")
     show("New Mac checks in the interface", added(old, new, ["src/*.ts", "src/*.tsx"], MAC_PAGE),
          "The page takes an iPad for a Mac. Decide whether that is right for each line.")
     show("New windows", added(old, new, ["src-tauri/src/*.rs"], re.compile(r"WebviewWindowBuilder::new\(")),

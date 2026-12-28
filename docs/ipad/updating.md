@@ -55,3 +55,34 @@ List the early copies that are still in:
 ```sh
 git log --grep="cherry picked from commit" --format="%h %s" v1.14.1..ipad
 ```
+
+## The update job
+
+`.github/workflows/ipad-update.yml` does steps 1 to 4 once a day, through `scripts/ipad-update.sh`. When upstream
+has a new release (nightly builds do not count), it merges it on a branch `sync/<release>` and opens a pull request
+into `ipad` with the report as its text. It never changes `ipad` itself. To start it by hand: Actions > iPad update >
+Run workflow. On your own computer, the script without a token tries everything and pushes nothing.
+
+| The job says | What to do |
+| --- | --- |
+| The files that conflict (red) | Do the routine above by hand. Once `sync/<release>` is pushed, the job leaves that release alone. |
+| "The token is missing" (red) | Create it, see below. |
+| "Please check", with an early copy | Compare it with upstream's version, then take it out or keep it. |
+
+**Merge the pull request with "Create a merge commit".** After a squash or a rebase, git no longer knows that the
+release is in `ipad`, and the next update conflicts with everything. In Settings > General, turn the other two off.
+
+### Setting it up, once
+
+1. Settings > General: make `ipad` the default branch. GitHub starts scheduled jobs from the default branch only.
+2. Actions: turn workflows on (a fork starts with them off). Then turn off upstream's own jobs "Sync support status" and
+   "Label issue platform", which need upstream's secrets.
+3. Settings > Environments: create `ipad-update`. Under "Deployment branches and tags" choose selected branches and
+   add `ipad`. Without that rule, a workflow file that arrives with a release could use the token.
+4. Your account's Settings > Developer settings > Fine-grained tokens: create one for this repository only, with
+   read and write for **Contents**, **Pull requests** and **Workflows**, and nothing else. Workflows is needed
+   because releases change files in `.github/workflows`, and GitHub's built-in token may not push those.
+5. Put it into the environment `ipad-update` as the secret `IPAD_UPDATE_TOKEN`.
+
+The token runs out on the date you choose; the job then says that the branch could not be pushed. GitHub also stops
+scheduled jobs after 60 days without a change in the repository, and says so by email.
