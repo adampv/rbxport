@@ -1,0 +1,218 @@
+//! Pulls a stick out of a Mac in the middle of a save, hundreds of times, and plugs it back in.
+//!
+//! The stick is a FAT32 disk image, so Apple's own driver writes it and Apple's own check mends it. While an export
+//! changes the library on it, the test copies the image over and over. Each copy holds what a stick would hold if it
+//! had been pulled at that moment, and every one of them has to come back: the app finishes or undoes the save, a
+//! player can play everything the library lists, and the next save works.
+//!
+//! What this cannot show: a stick that says data is written before it is, and iPadOS itself. Its driver comes from
+//! the same source, but writes some things at once that a Mac writes a little later.
+//!
+//!     cargo test -p rbl-stickcheck --test pulled_stick -- --ignored --nocapture
+#![allow(clippy::pedantic, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::print_stdout, clippy::print_stderr)]
+
+mod common;
+
+use common::{codes, cues, playlist, tracks, wav};
+use rbl_export::{ExportOptions, SourceTrack, SyncSource};
+use rbl_stickcheck::{check_stick, Level, Options, Report};
+use std::{
+    collections::BTreeMap, path::{Path, PathBuf}, process::Command, thread::sleep, time::Duration,
+    sync::{atomic::{AtomicBool, AtomicUsize, Ordering}, Mutex},
+};
+
+/// How many different moments of the swap are looked at, and a third as many before and after it.
+const MOMENTS: usize = 240;
+/// Sticks plugged in at the same time.
+const PORTS: usize = 3;
+
+fn run(command: &mut Command) -> Result<String, String> {
+    let done = command.output().unwrap_or_else(|error| panic!("{command:?}: {error}"));
+    let said = String::from_utf8_lossy(&done.stdout).into_owned();
+    if done.status.success() { return Ok(said); }
+    Err(format!("{command:?}: {said}{}", String::from_utf8_lossy(&done.stderr)))
+}
+
+/// A stick while it is plugged in. Ejected when dropped.
+struct Plugged { device: String, place: tempfile::TempDir }
+
+impl Plugged {
+    fn new(image: &Path, how: &[&str]) -> Result<Self, String> {
+        let place = tempfile::tempdir().unwrap();
+        let said = run(Command::new("hdiutil").args(["attach", "-nobrowse", "-mountpoint"]).arg(place.path()).args(how).arg(image))?;
+        let device = said.split_whitespace().find(|word| word.starts_with("/dev/disk")).ok_or(said.clone())?.to_owned();
+        Ok(Self { device, place })
+    }
+    fn root(&self) -> &Path { self.place.path() }
+}
+
+impl Drop for Plugged {
+    fn drop(&mut self) {
+        for force in [&[][..], &["-force"], &["-force"], &["-force"]] {
+            if run(Command::new("hdiutil").arg("detach").arg(&self.device).args(force)).is_ok() { return; }
+            sleep(Duration::from_secs(1));
+        }
+        eprintln!("{} could not be ejected", self.device);
+    }
+}
+
+/// What Disk Utility's First Aid does.
+fn first_aid(image: &Path) -> Result<String, String> {
+    let said = run(Command::new("hdiutil").args(["attach", "-nomount"]).arg(image))?;
+    let devices: Vec<_> = said.split_whitespace().filter(|word| word.starts_with("/dev/disk")).collect();
+    let mended = run(Command::new("/sbin/fsck_msdos").arg("-y").arg(devices.last().unwrap().replace("/dev/", "/dev/r")));
+    run(Command::new("hdiutil").args(["detach", devices[0]]))?;
+    mended
+}
+
+/// Twenty-five songs. The second library leaves three of them out, has five new ones, and a new recording, new
+/// cues and a new artist, which moves the file, for two each.
+fn library(folder: &Path, second: bool) -> Vec<SourceTrack> {
+    std::fs::create_dir_all(folder).unwrap();
+    let names: Vec<_> = (0..30).map(|n| format!("A song with a rather long name, number {n}.wav")).collect();
+    let songs: Vec<_> = (0..).zip(&names).map(|(n, name)| (name.as_str(), wav(if second && (3..5).contains(&n) { 2 } else { 1 }))).collect();
+    let mut library = tracks(folder, &songs, &cues()[..3]);
+    for (n, track) in library.iter_mut().enumerate() {
+        track.artist = format!("Artist {}", n % 7);
+        track.duration_sec = if second && (3..5).contains(&n) { 2 } else { 1 };
+        if second && (5..7).contains(&n) { track.cues = Some(cues()[1..4].to_vec()); }
+        if second && (7..9).contains(&n) { track.artist = "Somebody else".into(); }
+    }
+    if second { library.split_off(3) } else { library.truncate(25); library }
+}
+
+fn save(stick: &Path, tracks: &[SourceTrack]) -> Result<(), String> {
+    let volume = rbl_core::durable::VolumeIdentity::capture(stick).map_err(|error| error.to_string())?;
+    let sync = SyncSource { db_id: 4242, ..SyncSource::default() };
+    let options = ExportOptions { sync: Some(&sync), expected_volume: Some(&volume), ..ExportOptions::default() };
+    let report = rbl_export::export_with_options(stick, tracks, &[playlist(tracks)], &[], &options, &mut |_| {}).map_err(|error| error.to_string())?;
+    if report.verified && report.failed.is_empty() && report.skipped.is_empty() { Ok(()) } else { Err(format!("{report:?}")) }
+}
+
+fn check(stick: &Path) -> Report {
+    check_stick(stick, &Options { workers: 1, ..Options::default() }, &mut |_| true)
+}
+
+/// Copies `image` until `done`, and says of each copy whether the swap was going on.
+fn pull(image: &Path, stick: &Path, album: &Path, done: &AtomicBool) -> Vec<(bool, PathBuf)> {
+    let mut pulled = Vec::new();
+    while !done.load(Ordering::Relaxed) {
+        let copy = album.join(format!("{}.dmg", pulled.len()));
+        let swapping = stick.join(".rbxport-publication/publication.json").exists();
+        std::fs::copy(image, &copy).unwrap(); // Takes no time and no room on APFS.
+        pulled.push((swapping, copy));
+    }
+    pulled
+}
+
+/// What became of a stick that was pulled.
+#[derive(Default)]
+struct Fate {
+    /// Whether a player would play everything, had nobody plugged the stick in again. `None`: could not be looked at.
+    played: Option<bool>,
+    mended_by_hand: bool,
+    new_library: bool,
+    trouble: Vec<String>,
+}
+
+fn look(image: &Path, second: &[SourceTrack]) -> Result<Fate, String> {
+    let mut fate = Fate::default();
+    if let Ok(stick) = Plugged::new(image, &["-readonly"]) {
+        // The export's own record is ahead of the libraries now, so what differs from it says nothing.
+        let silent = ["missing-song", "empty", "cut-off", "damaged", "not-music", "unreadable", "missing-library", "damaged-library"];
+        fate.played = Some(!codes(&check(stick.root()), Level::Error).iter().any(|code| silent.contains(code)));
+    }
+    let stick = match Plugged::new(image, &[]) {
+        Ok(stick) => stick,
+        Err(_) => { fate.mended_by_hand = true; first_aid(image)?; Plugged::new(image, &[])? }
+    };
+    if let Err(error) = rbl_export::recover(stick.root()) { fate.trouble.push(format!("the app does not finish the save: {error}")); }
+    drop(stick);
+
+    // Read again from the drive, not from the memory of the Mac.
+    let stick = Plugged::new(image, &[])?;
+    let report = check(stick.root());
+    fate.new_library = report.songs == second.len();
+    // The work folder of an export that had not started to swap stays until the next save.
+    let faults: Vec<_> = report.problems.iter().filter(|p| p.level == Level::Error && p.code != "stopped-export").collect();
+    if !faults.is_empty() { fate.trouble.push(format!("after the app: {faults:?}")); }
+    if let Err(error) = save(stick.root(), second) { fate.trouble.push(format!("the next save fails: {error}")); }
+    drop(stick);
+
+    let stick = Plugged::new(image, &[])?;
+    let report = check(stick.root());
+    let faults: Vec<_> = report.problems.iter().filter(|p| p.level == Level::Error).collect();
+    if !faults.is_empty() || report.songs != second.len() { fate.trouble.push(format!("after the next save: {} songs, {faults:?}", report.songs)); }
+    Ok(fate)
+}
+
+/// Evenly spread, so that every part of the save is looked at.
+fn some(moments: BTreeMap<(usize, usize), PathBuf>, most: usize) -> Vec<PathBuf> {
+    let step = moments.len().div_ceil(most).max(1);
+    moments.into_values().step_by(step).collect()
+}
+
+#[test]
+#[ignore = "needs a Mac, a few gigabytes and a quarter of an hour"]
+fn a_pulled_stick_always_comes_back() {
+    let work = tempfile::tempdir().unwrap();
+    let (first, second) = (library(&work.path().join("first"), false), library(&work.path().join("second"), true));
+    let base = work.path().join("base.dmg");
+    run(Command::new("hdiutil").args(["create", "-size", "300m", "-layout", "MBRSPUD", "-fs", "MS-DOS FAT32", "-volname", "STICK"]).arg(&base)).unwrap();
+    let stick = Plugged::new(&base, &[]).unwrap();
+    println!("{}", run(Command::new("mount").arg("-v")).unwrap_or_default().lines().filter(|line| line.contains(&stick.device)).collect::<String>());
+    save(stick.root(), &first).unwrap();
+    drop(stick);
+    sleep(Duration::from_secs(3)); // FAT counts in steps of two seconds.
+
+    // Which moments one save shows is up to chance, so it is repeated until there are enough.
+    let (mut swap, mut rest) = (BTreeMap::new(), BTreeMap::new());
+    let (mut seen, mut copies) = (std::collections::HashSet::new(), 0);
+    for round in 0..12 {
+        if swap.len() >= MOMENTS { break; }
+        let (image, album) = (work.path().join("stick.dmg"), work.path().join(format!("round-{round}")));
+        std::fs::create_dir(&album).unwrap();
+        std::fs::copy(&base, &image).unwrap();
+        let stick = Plugged::new(&image, &[]).unwrap();
+        let done = AtomicBool::new(false);
+        let pulled = std::thread::scope(|scope| {
+            let camera = scope.spawn(|| pull(&image, stick.root(), &album, &done));
+            let saved = save(stick.root(), &second);
+            done.store(true, Ordering::Relaxed);
+            let pulled = camera.join().unwrap();
+            saved.unwrap();
+            pulled
+        });
+        drop(stick);
+        for (n, (swapping, copy)) in pulled.into_iter().enumerate() {
+            copies += 1;
+            let sum = blake3::Hasher::new().update_reader(std::fs::File::open(&copy).unwrap()).unwrap().finalize();
+            if seen.insert(sum) { if swapping { &mut swap } else { &mut rest }.insert((n, round), copy); } else { std::fs::remove_file(copy).unwrap(); }
+        }
+    }
+    println!("{copies} copies, {} different ones during the swap, {} before and after it", swap.len(), rest.len());
+    assert!(swap.len() >= 20, "too few moments to say anything");
+
+    let moments: Vec<_> = some(swap, MOMENTS).into_iter().map(|copy| (true, copy)).chain(some(rest, MOMENTS / 3).into_iter().map(|copy| (false, copy))).collect();
+    let (next, fates) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+    std::thread::scope(|scope| {
+        for _ in 0..PORTS {
+            scope.spawn(|| while let Some((swapping, copy)) = moments.get(next.fetch_add(1, Ordering::Relaxed)) {
+                let fate = look(copy, &second).unwrap_or_else(|error| Fate { trouble: vec![error], ..Fate::default() });
+                for trouble in &fate.trouble { println!("{}: {trouble}", copy.display()); }
+                fates.lock().unwrap().push((*swapping, fate));
+            });
+        }
+    });
+    let fates = fates.into_inner().unwrap();
+    for (when, during) in [("during the swap", true), ("before and after it", false)] {
+        let count = |what: &dyn Fn(&Fate) -> bool| fates.iter().filter(|(swapping, fate)| *swapping == during && what(fate)).count();
+        println!("Pulled {when}: {} times", count(&|_| true));
+        println!("  straight into a player: everything plays {}, something is silent {}, not looked at {}", count(&|f| f.played == Some(true)), count(&|f| f.played == Some(false)), count(&|f| f.played.is_none()));
+        println!("  back into the app: whole again {}, in trouble {}", count(&|f| f.trouble.is_empty()), count(&|f| !f.trouble.is_empty()));
+        println!("    with the new library {}, with the previous one {}", count(&|f| f.new_library), count(&|f| !f.new_library));
+        println!("    only after First Aid {}", count(&|f| f.mended_by_hand));
+    }
+    let lost = fates.iter().filter(|(_, fate)| !fate.trouble.is_empty()).count();
+    assert_eq!(lost, 0, "of {} pulled sticks", fates.len());
+}

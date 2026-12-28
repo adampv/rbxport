@@ -1,0 +1,61 @@
+name: iPad stick
+
+# Pulls a stick out in the middle of a save, hundreds of times, and checks that every one of them comes back.
+# One of GitHub's Macs does it, because Apple's own FAT32 driver has to write the stick. What that proves and
+# what it does not is in docs/ipad/stick-safety.md.
+#
+# It costs nothing, for the reasons at the top of ipad-build.yml.
+
+on:
+  push:
+    branches: [ipad, "stick/**"]
+    paths:
+      - Cargo.lock
+      - crates/rbl-core/**
+      - crates/rbl-export/**
+      - crates/rbl-stickcheck/**
+      - .github/workflows/ipad-stick.yml
+  pull_request:
+    branches: [ipad]
+    paths:
+      - Cargo.lock
+      - crates/rbl-core/**
+      - crates/rbl-export/**
+      - crates/rbl-stickcheck/**
+      - .github/workflows/ipad-stick.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ipad-stick-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash # stops at the first error, also inside a pipe
+
+jobs:
+  stick:
+    if: ${{ !github.event.repository.private }}
+    runs-on: macos-26
+    timeout-minutes: 120
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0 # these machines have a small disk
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install --profile minimal # version: rust-toolchain.toml
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+          save-if: ${{ github.event_name != 'pull_request' }}
+
+      - name: Pull sticks
+        run: cargo test --locked -p rbl-stickcheck --test pulled_stick -- --ignored --nocapture
+
+      - name: Upstream's own tests of the stick writer, and the stick checker's
+        if: ${{ !cancelled() }}
+        run: cargo test --locked --no-fail-fast -p rbl-core -p rbl-export -p rbl-stickcheck

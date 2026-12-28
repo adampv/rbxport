@@ -87,9 +87,22 @@ pub fn stick(songs: &[(&str, Vec<u8>)]) -> Made {
 
 pub fn stick_with(songs: &[(&str, Vec<u8>)], cues: &[ExportCue]) -> Made {
     let made = Made { stick: tempfile::tempdir().unwrap(), songs: tempfile::tempdir().unwrap() };
+    let tracks = tracks(made.songs.path(), songs, cues);
+    let report = rbl_export::export(made.stick.path(), &tracks, &[playlist(&tracks)]).unwrap();
+    assert!(report.verified);
+    made
+}
+
+/// One playlist with every song.
+pub fn playlist(tracks: &[SourceTrack]) -> SourcePlaylist {
+    SourcePlaylist { id: 1, name: "Tonight".into(), track_indices: (0..tracks.len()).collect(), ..SourcePlaylist::default() }
+}
+
+/// Writes the songs into `folder` and lists them as a library does.
+pub fn tracks(folder: &Path, songs: &[(&str, Vec<u8>)], cues: &[ExportCue]) -> Vec<SourceTrack> {
     let grid: Vec<_> = (0..6_u16).map(|n| Beat { beat_number: n % 4 + 1, tempo_x100: 12_000, time_ms: u32::from(n) * 500 }).collect();
-    let tracks: Vec<_> = (1..).zip(songs).map(|(id, (name, bytes))| {
-        let source_path = made.songs.path().join(name);
+    (1..).zip(songs).map(|(id, (name, bytes))| {
+        let source_path = folder.join(name);
         std::fs::write(&source_path, bytes).unwrap();
         SourceTrack {
             id,
@@ -108,11 +121,7 @@ pub fn stick_with(songs: &[(&str, Vec<u8>)], cues: &[ExportCue]) -> Made {
             ],
             ..SourceTrack::default()
         }
-    }).collect();
-    let playlist = SourcePlaylist { id: 1, name: "Tonight".into(), track_indices: (0..tracks.len()).collect(), ..SourcePlaylist::default() };
-    let report = rbl_export::export(made.stick.path(), &tracks, &[playlist]).unwrap();
-    assert!(report.verified);
-    made
+    }).collect()
 }
 
 pub fn three_songs() -> Made {
