@@ -51,7 +51,9 @@ jobs:
     needs: page
     if: ${{ !github.event.repository.private }}
     name: app (${{ matrix.for }})
-    runs-on: xcode-27
+    # With Xcode 26.6. GitHub also has xcode-27 machines, but at first none was free within 15 minutes, and then
+    # GitHub cancels the job.
+    runs-on: macos-26
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -68,25 +70,13 @@ jobs:
     env:
       # Line numbers in crash reports, without the rest of the debug data, which would fill the disk.
       # Not 0: the Swift parts would then be built for release, and Xcode 27 cannot link those with
-      # Tauri before 2.12.3.
+      # Tauri before 2.12.3. This way the job also works on a Mac with Xcode 27.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       HOMEBREW_NO_AUTO_UPDATE: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Choose the newest finished Xcode that has a simulator of the same version
-        run: |
-          simulators=$(xcrun simctl list runtimes -j | jq -r '.runtimes[] | select(.isAvailable and .platform == "iOS") | .version | split(".")[:2] | join(".")')
-          newest=$(for xcode in /Applications/Xcode_27*.app; do
-            # Links are second names. Betas and release candidates say so in their name.
-            if [ -L "$xcode" ] || [[ $xcode == *[Bb]eta* || $xcode == *Candidate* ]]; then continue; fi
-            sdk=$(DEVELOPER_DIR=$xcode xcrun --sdk iphonesimulator --show-sdk-version | cut -d. -f1,2)
-            if grep -qx "$sdk" <<< "$simulators"; then echo "$sdk $xcode"; fi
-          done | sort -t . -k 2 -n | tail -n 1 | cut -d ' ' -f 2)
-          sudo xcode-select --switch "${newest:?no Xcode 27 here has a simulator of its own version}"
-          xcodebuild -version
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
