@@ -24,6 +24,7 @@ const FILES: &[File] = &[
     file("Contents/C/Becomes an empty file.txt", Some("words"), Some("")),
     file("Contents/C/New and empty.txt", None, Some("")),
     File { path: "Contents/D/A song that moves.mp3", old: None, new: Some("moving"), from: Some("Contents/Z/A song that moves.mp3") },
+    file("Contents/E/A new album/Its first song.mp3", None, Some("first song")),
     file("PIONEER/USBANLZ/P001/0001/ANLZ0000.DAT", Some("old grid"), Some("new grid")),
     file(RECEIPT, Some("{old}"), Some("{new}")),
     file("PIONEER/rekordbox/export.pdb", Some("old catalog"), Some("new catalog")),
@@ -162,10 +163,15 @@ fn step((from, to): &(PathBuf, PathBuf)) {
 enum Cut { OldNameEmptied, NewNameEmptied, HalfTheOldNameGone, HalfGoneAndEmptied, NotChecked }
 const CHECKED: [Cut; 4] = [Cut::OldNameEmptied, Cut::NewNameEmptied, Cut::HalfTheOldNameGone, Cut::HalfGoneAndEmptied];
 
+fn short_name(path: &Path) -> PathBuf {
+    let extension: String = path.extension().unwrap().to_string_lossy().to_uppercase().chars().take(3).collect();
+    path.with_file_name(format!("SHORTN~1.{extension}"))
+}
+
 fn cut((from, to): &(PathBuf, PathBuf), how: Cut) {
     std::fs::create_dir_all(to.parent().unwrap()).unwrap();
     std::fs::copy(from, to).unwrap();
-    let short = from.with_file_name(format!("SHORTN~1.{}", from.extension().unwrap().to_string_lossy().to_uppercase().chars().take(3).collect::<String>()));
+    let short = short_name(from);
     match how {
         Cut::OldNameEmptied => std::fs::write(from, "").unwrap(),
         Cut::NewNameEmptied => std::fs::write(to, "").unwrap(),
@@ -369,10 +375,182 @@ fn a_file_without_any_name_does_not_block_the_stick() {
             if image || (song && !half) {
                 let error = result.unwrap_err().to_string();
                 assert!(error.contains("Save to this device again"), "{from:?}: {error}");
+                assert_eq!(error.contains("without that song"), song, "{error}");
                 expected = previous();
                 if song { expected.remove(Path::new("Contents/Z/A song that moves.mp3")); }
             }
             assert_eq!(stick.recover(), expected, "{from:?}, half gone: {half}");
+        }
+    }
+}
+
+/// The folders that a move has to make first. The disk check leaves an empty file of one that was cut while it was made.
+fn folders_to_make((_, to): &(PathBuf, PathBuf)) -> Vec<PathBuf> {
+    to.ancestors().skip(1).take_while(|folder| !folder.exists()).map(Path::to_path_buf).collect()
+}
+
+fn cut_folder(folder: &Path) {
+    std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
+    std::fs::write(folder, "").unwrap();
+}
+
+#[test]
+fn a_folder_that_was_cut_while_it_was_made_is_made_again() {
+    let real = journal();
+    let mut cuts = 0;
+    for at in 0..Stick::new(&real).forward().len() {
+        for level in 0.. {
+            let stick = Stick::new(&real);
+            let all = stick.forward();
+            all[..at].iter().for_each(step);
+            let Some(folder) = folders_to_make(&all[at]).get(level).cloned() else { break };
+            cut_folder(&folder);
+            cuts += 1;
+            assert_eq!(stick.recover(), new(), "{folder:?} for {:?}", all[at]);
+        }
+    }
+    assert!(cuts > 10, "{cuts}");
+    for undone in 0.. {
+        let mut last = true;
+        for level in 0.. {
+            let stick = Stick::new(&real);
+            stick.forward().iter().for_each(step);
+            put(&stick.journal(), ".rollback".as_ref(), "1");
+            for _ in 0..undone { if let Some(next) = stick.next_back() { step(&next); } }
+            let Some(next) = stick.next_back() else { break };
+            last = false;
+            let Some(folder) = folders_to_make(&next).get(level).cloned() else { break };
+            cut_folder(&folder);
+            assert_eq!(stick.recover(), previous(), "{folder:?} for {next:?} back");
+        }
+        if last { break; }
+    }
+    for folder in [".sealed", ".sealed/PIONEER", ".sealed/PIONEER/rbxport"] {
+        for back in [false, true] {
+            let stick = Stick::new(&real);
+            stick.forward().iter().for_each(step);
+            put(&stick.journal(), ".verification-required".as_ref(), "1");
+            cut_folder(&stick.journal().join(folder));
+            if back { Publication::rollback_pending(stick.root(), JOURNAL).unwrap(); }
+            assert_eq!(stick.recover(), if back { previous() } else { new() }, "{folder}");
+        }
+    }
+}
+
+/// The folders every stick has are made before there is a journal.
+#[test]
+fn a_new_stick_does_not_stay_blocked_by_a_folder_that_was_cut() {
+    let stick = tempfile::tempdir().unwrap();
+    let there = |name: &str| stick.path().join(name).exists();
+    for empty in ["Contents", ".rbxport-staging-1", ".rbxport-retired-1"] { put(stick.path(), empty.as_ref(), ""); }
+    for whole in ["PIONEER", ".rbxport-staging-2"] { put(stick.path(), whole.as_ref(), "not ours"); }
+    create_dir_all(stick.path().join("Contents/A")).unwrap();
+    assert!(create_dir_all(stick.path().join("PIONEER/rekordbox")).is_err());
+    drop(Publication::new(stick.path(), JOURNAL).unwrap());
+    assert!(!there(".rbxport-staging-1") && !there(".rbxport-retired-1"));
+    for whole in ["PIONEER", ".rbxport-staging-2"] { assert_eq!(std::fs::read(stick.path().join(whole)).unwrap(), b"not ours"); }
+}
+
+/// An empty file that no save can have left is somebody's, even if it is in the way.
+#[test]
+fn an_empty_file_outside_the_library_stays() {
+    let disk = tempfile::tempdir().unwrap();
+    for (file, folder) in [("Music", "Music/A"), ("Contents of my bag", "Contents of my bag/A"), ("A/PIONEER.txt", "A/PIONEER.txt/B")] {
+        put(disk.path(), file.as_ref(), "");
+        assert!(create_dir_all(disk.path().join(folder)).is_err(), "{file}");
+        assert!(disk.path().join(file).is_file(), "{file}");
+    }
+    // The drive itself is never the folder in question, whatever it is called.
+    put(disk.path(), "Contents".as_ref(), "");
+    assert!(clear_the_first_folders(&disk.path().join("Contents")).is_ok() && disk.path().join("Contents").is_file());
+    assert!(clear_the_first_folders(disk.path()).is_ok() && !disk.path().join("Contents").exists());
+}
+
+/// Leaves the file only under its short name, as when the old name goes first and only half of it is gone.
+fn only_half_a_name((from, to): &(PathBuf, PathBuf)) -> (PathBuf, PathBuf) {
+    let short = short_name(from);
+    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+    std::fs::rename(from, &short).unwrap();
+    (short, from.clone())
+}
+
+#[test]
+fn half_a_name_is_enough_even_if_giving_the_other_half_back_is_cut_short() {
+    let real = journal();
+    let whole = |(from, _): &(PathBuf, PathBuf)| !std::fs::read(from).unwrap().is_empty();
+    for how in [None, Some(Cut::OldNameEmptied), Some(Cut::NewNameEmptied)] {
+        for at in 0..Stick::new(&real).forward().len() {
+            let stick = Stick::new(&real);
+            put(&stick.journal(), ".verification-required".as_ref(), "1");
+            let all = stick.forward();
+            if all[at].0.starts_with(stick.journal()) || !whole(&all[at]) && how.is_some() { continue; }
+            all[..at].iter().for_each(step);
+            let back = only_half_a_name(&all[at]);
+            if let Some(how) = how { cut(&back, how); }
+            Publication::recover(stick.root(), JOURNAL).unwrap();
+            assert_eq!(library(stick.root()), new(), "{how:?}, {:?}", all[at]);
+            Publication::rollback_pending(stick.root(), JOURNAL).unwrap();
+            assert_eq!(library(stick.root()), previous(), "{how:?}, {:?}", all[at]);
+        }
+        for undone in 0.. {
+            let stick = Stick::new(&real);
+            stick.forward().iter().for_each(step);
+            put(&stick.journal(), ".rollback".as_ref(), "1");
+            for _ in 0..undone { if let Some(next) = stick.next_back() { step(&next); } }
+            let Some(next) = stick.next_back() else { break };
+            let needed = next.0.starts_with(stick.journal()) || next.1.ends_with("Contents/Z/A song that moves.mp3");
+            if !needed || !whole(&next) && how.is_some() { continue; }
+            let back = only_half_a_name(&next);
+            if let Some(how) = how { cut(&back, how); }
+            assert_eq!(stick.recover(), previous(), "{how:?}, {next:?}");
+        }
+    }
+}
+
+/// The new file can lie beside its place under a short name, and be just as long. It is not the one that is missing.
+#[test]
+fn a_previous_file_that_is_lost_on_the_way_back_is_named_and_not_made_up() {
+    let real = journal();
+    for f in FILES.iter().filter(|f| f.old.is_some_and(|text| !text.is_empty())) {
+        for emptied in [false, true] {
+            let stick = Stick::new(&real);
+            stick.forward().iter().for_each(step);
+            put(&stick.journal(), ".rollback".as_ref(), "1");
+            let previous = stick.kept(".previous", f.path.as_ref());
+            while let Some(next) = stick.next_back().filter(|next| next.0 != previous) { step(&next); }
+            std::fs::remove_file(previous).unwrap();
+            let target = stick.root().join(f.path);
+            if emptied { std::fs::write(&target, "").unwrap(); }
+            if let Some(text) = f.new { std::fs::write(short_name(&target), text).unwrap(); }
+            for _ in 0..2 {
+                let error = Publication::recover(stick.root(), JOURNAL).unwrap_err().to_string();
+                assert!(error.contains(f.path) && error.contains("Erase the device"), "{error}");
+            }
+        }
+    }
+}
+
+/// A stick that loses power can also damage what was on it before. The new library does not need the previous file.
+#[test]
+fn an_emptied_previous_file_does_not_block_the_stick_or_pass_for_a_whole_one() {
+    let real = journal();
+    for f in FILES.iter().filter(|f| f.old.is_some_and(|text| !text.is_empty())) {
+        for how in [None, Some(Cut::OldNameEmptied), Some(Cut::NewNameEmptied)] {
+            let stick = Stick::new(&real);
+            put(&stick.journal(), ".verification-required".as_ref(), "1");
+            let all = stick.forward();
+            let at = all.iter().position(|(from, _)| *from == stick.root().join(f.path)).unwrap();
+            all[..at].iter().for_each(step);
+            std::fs::write(&all[at].0, "").unwrap();
+            if let (Some(how), true) = (how, f.new.is_some_and(|text| !text.is_empty())) {
+                settle(stick.root(), &stick.journal(), &stick.entries, &stick.moves, false).unwrap();
+                cut(&all[at + 1], how);
+            }
+            Publication::recover(stick.root(), JOURNAL).unwrap();
+            assert_eq!(library(stick.root()), new(), "{how:?}, {}", f.path);
+            let error = Publication::rollback_pending(stick.root(), JOURNAL).unwrap_err().to_string();
+            assert!(error.contains(f.path) && error.contains("Erase the device"), "{error}");
+            assert_eq!(library(stick.root()), new());
         }
     }
 }

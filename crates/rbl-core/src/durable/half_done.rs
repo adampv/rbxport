@@ -16,22 +16,27 @@
 //! that is lost or empty is never taken for a published one ([`refuse_lost`]).
 //!
 //! On a Mac the same driver collects its changes to a folder first, so the old name can also be the one that goes
-//! first, and the file has no name at all. If that was the previous version of a file, only the new library is
-//! left to go to, and [`NO_WAY_BACK`] says so.
+//! first, and the file has no name at all, or half of one ([`is_somewhere`]). If the previous version of a file is
+//! lost that way, or because the stick damaged it, only the new library is left to go to, and [`NO_WAY_BACK`] says so.
 //!
-//! A journal without that record, from an older version, is recovered exactly as it always was.
+//! **Folders cut in half.** A new folder gets its name first, too, and only then the two entries that make it a folder
+//! [OBS `FATVolume.m`, same source]. The disk check turns one that was cut in between into an empty file [OBS
+//! `lib_fsck_msdos/dir.c`], which is in the way of everything that belongs in the folder ([`clear_the_way`]).
+//!
+//! A journal without the lengths, from an older version, is recovered exactly as it always was, but for the folders.
 use super::{
     copy, create_dir_all, in_stored_form, is_appledouble, rename, same_file_contents, sqlite_companion_of, sync_dir, write,
     Publication, PublicationEntry,
 };
-use std::{collections::BTreeMap, io, path::{Path, PathBuf}};
+use std::{collections::{BTreeMap, BTreeSet}, io, path::{Path, PathBuf}};
 
 /// Where each moved audio file comes from, by where it goes.
 type Moves = BTreeMap<PathBuf, PathBuf>;
 /// How long a file is in the new generation and in the previous one, where it exists.
 type Lengths = BTreeMap<PathBuf, (Option<u64>, Option<u64>)>;
 const LENGTHS: &str = ".lengths.json";
-/// Names a previous file that is lost, see [`no_name`]. Going back without it would leave a mix of both libraries.
+/// Names a previous file that is lost, see [`without_previous`]. Going back without it would leave a mix of both
+/// libraries.
 const NO_WAY_BACK: &str = ".no-way-back";
 
 /// When a file takes its turn, first to last.
@@ -104,6 +109,7 @@ fn length(path: &Path) -> io::Result<Option<u64>> {
 /// A file can also be empty because this generation or the other really holds an empty one. So each move is
 /// looked at only when the file of the move before it, or of the one after it, is whole where it has to be.
 pub(super) fn settle(root: &Path, journal: &Path, entries: &[PublicationEntry], moves: &Moves, back: bool) -> io::Result<()> {
+    clear_the_folders(root, journal, entries, moves)?;
     let Some(lengths) = recorded(journal)? else { return Ok(()) };
     if back { can_go_back(journal)?; }
     for entry in entries.iter().filter(|entry| !is_appledouble(&entry.path)) {
@@ -113,9 +119,7 @@ pub(super) fn settle(root: &Path, journal: &Path, entries: &[PublicationEntry], 
             let source = root.join(from);
             let (from, to) = if back { (&target, &source) } else { (&source, &target) };
             one_name(from, to, new)?;
-            if let (Some(bytes), None, None) = (new, length(from)?, length(to)?) {
-                if !long_name_again(from, bytes)? { long_name_again(to, bytes)?; }
-            }
+            is_somewhere([from, to], new, &[from, to])?;
             continue;
         }
         let kept = |folder: &str| journal.join(folder).join(&entry.path);
@@ -129,12 +133,14 @@ pub(super) fn settle(root: &Path, journal: &Path, entries: &[PublicationEntry], 
                 if length(&previous)? == old { one_name(&target, &rejected, published)?; }
             }
             if length(&previous)? != old || length(&rejected)? == new || length(&image)? == new { one_name(&previous, &target, old)?; }
+            // What lies beside the target under a short name can be the new file, and just as long.
+            if !is_somewhere([&previous, &target], old, &[&previous])? { return Err(no_library_is_whole(&entry.path.to_string_lossy())); }
             continue;
         }
         // The previous file is set aside, then the new one put in its place.
         if length(&image)? == new {
             one_name(&target, &previous, old)?;
-            if let Some(old) = old { no_name(journal, entry, &target, &previous, old)?; }
+            if !is_somewhere([&target, &previous], old, &[&target, &previous])? { without_previous(journal, entry, &target, &previous)?; }
         }
         if [old, new].contains(&length(&previous)?) { one_name(&image, &target, new)?; }
         // The receipt is the one file written over a published one. FAT erases that before it writes the new name.
@@ -149,24 +155,87 @@ pub(super) fn settle(root: &Path, journal: &Path, entries: &[PublicationEntry], 
     Ok(())
 }
 
-/// The previous version of a file may have neither its old name nor its new one. Then half of its old name is left, or
-/// it is lost. The replay insists on a previous version of a file it replaces, so it gets the new one, which is whole.
-fn no_name(journal: &Path, entry: &PublicationEntry, target: &Path, previous: &Path, bytes: u64) -> io::Result<()> {
-    if target.try_exists()? || previous.try_exists()? || long_name_again(target, bytes)? || !entry.present { return Ok(()); }
+/// Every folder this publication, or its way back, may have been making when the stick was pulled out.
+fn clear_the_folders(root: &Path, journal: &Path, entries: &[PublicationEntry], moves: &Moves) -> io::Result<()> {
+    let mut tops = vec![root.to_path_buf()];
+    for kept in [".previous", ".sealed", ".rejected"] {
+        let top = journal.join(kept);
+        if !clear_the_way(journal, &top)? && top.is_dir() { tops.push(top); }
+    }
+    let folders: BTreeSet<&Path> = entries.iter().map(|entry| &entry.path).chain(moves.values()).filter_map(|path| path.parent()).collect();
+    for top in tops {
+        for folder in &folders { clear_the_way(&top, &top.join(folder))?; }
+    }
+    Ok(())
+}
+
+/// The first save on a stick makes the library's own folders before it has a journal. What is left of one that was cut
+/// makes the whole stick unreadable for the app, so this looks for it before anything is read. Only an empty file goes.
+pub fn clear_the_first_folders(root: &Path) -> io::Result<()> {
+    for folder in ["Contents", "PIONEER/rekordbox", "PIONEER/USBANLZ", ".PIONEER/rekordbox", ".PIONEER/USBANLZ"] {
+        clear_the_way(root, &root.join(folder))?;
+    }
+    Ok(())
+}
+
+/// The same for a folder that is about to be made. Only what lies in the library can be left of a save, so an empty
+/// file in the way of any other folder stays, on a stick as on a computer.
+pub(super) fn clear_the_way_in_a_library(folder: &Path) -> io::Result<bool> {
+    let top = |at: &&Path| at.file_name().is_some_and(|name| name == "Contents" || name == "PIONEER" || name == ".PIONEER");
+    match folder.ancestors().find(top).and_then(Path::parent) {
+        Some(stick) => clear_the_way(stick, folder),
+        None => Ok(false),
+    }
+}
+
+/// Removes the empty file that is left of a folder, if there is one on the way from `top` to `folder`. Says whether
+/// there was.
+pub(super) fn clear_the_way(top: &Path, folder: &Path) -> io::Result<bool> {
+    for at in folder.ancestors().take_while(|at| *at != top && at.starts_with(top)) {
+        match at.symlink_metadata() {
+            Ok(found) if found.is_file() && found.len() == 0 => return remove(at).map(|()| true),
+            Ok(_) => break,
+            Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(false)
+}
+
+/// Goes on when the previous version of a file is lost. The replay insists on one for a file it replaces, so it gets
+/// the new version, which is whole.
+fn without_previous(journal: &Path, entry: &PublicationEntry, target: &Path, previous: &Path) -> io::Result<()> {
     write(&journal.join(NO_WAY_BACK), entry.path.to_string_lossy().as_bytes())?;
+    if target.try_exists()? { remove(target)?; }
+    if !entry.present { return Ok(()); }
     if let Some(folder) = previous.parent() { create_dir_all(folder)?; }
     copy(&journal.join(&entry.path), previous).map(drop)
 }
 
+/// Whether a file of `bytes` bytes is still at one of its two places. Where the old name goes first, it may be at
+/// neither. Then half of a name may be left at one of those in `look`, and becomes a whole one again.
+fn is_somewhere(places: [&Path; 2], bytes: Option<u64>, look: &[&Path]) -> io::Result<bool> {
+    let Some(bytes) = bytes else { return Ok(true) };
+    for path in places {
+        let lost = match length(path)? { Some(found) => found == 0 && bytes > 0, None => !path.try_exists()? };
+        if !lost { return Ok(true); }
+    }
+    for path in look { if long_name_again(path, bytes)? { return Ok(true); } }
+    Ok(false)
+}
+
 fn can_go_back(journal: &Path) -> io::Result<()> {
     match std::fs::read(journal.join(NO_WAY_BACK)) {
-        Ok(lost) => Err(io::Error::other(format!(
-            "Neither library on this device is whole any more, because {} was lost when it was unplugged. Erase the device and save to it again.",
-            String::from_utf8_lossy(&lost)
-        ))),
+        Ok(lost) => Err(no_library_is_whole(&String::from_utf8_lossy(&lost))),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),
     }
+}
+
+fn no_library_is_whole(lost: &str) -> io::Error {
+    io::Error::other(format!(
+        "Neither library on this device is whole any more, because {lost} is lost. Erase the device and save to it again."
+    ))
 }
 
 /// One file of `bytes` bytes was being moved from `from` to `to`: leaves it under one of the two names.
@@ -236,18 +305,19 @@ pub(super) fn refuse_lost(root: &Path, journal: &Path, entries: &[PublicationEnt
         let its_turn_has_come = moves.contains_key(&entry.path) || entry.had_target != Some(true)
             || journal.join(".previous").join(&entry.path).try_exists()?;
         if its_turn_has_come && length(&target)?.is_some_and(|found| found > 0 || bytes == 0) { continue; }
-        return go_back(root, journal, &entry.path);
+        return go_back(root, journal, &entry.path, moves.contains_key(&entry.path));
     }
     Ok(())
 }
 
-fn go_back(root: &Path, journal: &Path, lost: &Path) -> io::Result<()> {
+/// A song that was only moving is in neither library then. The next save sees that and writes it again.
+fn go_back(root: &Path, journal: &Path, lost: &Path, moved: bool) -> io::Result<()> {
     can_go_back(journal)?;
     write(&journal.join(".rollback"), b"1")?;
     Publication::rollback_at(root, journal)?;
     Err(io::Error::other(format!(
-        "The interrupted save lost {}, so the previous library was put back. Save to this device again.",
-        lost.display()
+        "The interrupted save lost {}, so the previous library was put back{}. Save to this device again.",
+        lost.display(), if moved { ", without that song" } else { "" }
     )))
 }
 
