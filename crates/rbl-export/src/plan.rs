@@ -95,6 +95,11 @@ fn from_baseline_in(destination: &Path, before: &Snapshot, previous: Option<&Man
     // `DATABASE_FILES` and its lock.
     let mut new_files = DATABASE_FILES + 1;
     let mut new_artwork = 0_u64;
+    // Until the end, the swap keeps the old version of whatever it replaces or takes off, in folders of its own.
+    let mut old_folders = std::collections::BTreeSet::new();
+    let mut keep_folder = |folder: Option<&Path>| {
+        old_folders.extend(folder.into_iter().flat_map(Path::ancestors).filter(|f| f.parent().is_some()).map(Path::to_path_buf));
+    };
     for track in &tracks {
         let key = crate::track_key(track.id, &track.source_path.to_string_lossy());
         let old = recorded.get(&key).copied();
@@ -114,6 +119,12 @@ fn from_baseline_in(destination: &Path, before: &Snapshot, previous: Option<&Man
             }))
                 && c.analysis_extensions.iter().all(|e| trusted.contains(&format!("{}/ANLZ0000.{e}", c.anlz_dir.trim_start_matches('/'))))
         });
+        if let Some(old) = old {
+            if estimate.actions.get(&key).is_some_and(|a| matches!(a, crate::estimate::AudioAction::Copy | crate::estimate::AudioAction::Convert)) {
+                keep_folder(Path::new(&old.audio).parent());
+            }
+            if !unchanged { keep_folder(Some(Path::new(&old.anlz_dir))); }
+        }
         if !unchanged {
             if let Some(base) = &track.analysis_source {
                 for (_, path) in incremental::analysis_paths(base) {
@@ -167,11 +178,19 @@ fn from_baseline_in(destination: &Path, before: &Snapshot, previous: Option<&Man
             new_files += 2 * covers;
         }
     }
+    if let Some(previous) = previous.filter(|m| m.db_id == db_id) {
+        for folder in ["rekordbox", "rbxport"] { keep_folder(Some(&Path::new("/").join(&root_name).join(folder))); }
+        for old in previous.tracks.iter().filter(|t| !selected.contains(&t.key()) && !previous.loose.contains(&t.library_id)) {
+            if crate::owns_library_file(destination, old) { continue; }
+            keep_folder(Path::new(&old.audio).parent());
+            keep_folder(Some(Path::new(&old.anlz_dir)));
+        }
+    }
     // Folders new to the stick stay; every folder written into is made again
     // inside the publication's staging folder first, and both are there at
     // once until it is published.
     let new_folders = folders.iter().filter(|folder| !crate::under(destination, &folder.to_string_lossy()).is_dir()).count() as u64 + r1_artwork_folders;
-    let staging_folders = folders.len() as u64 + r1_artwork_folders + 2;
+    let staging_folders = folders.len() as u64 + r1_artwork_folders + 2 + old_folders.len() as u64;
     asset_bytes += unit * new_folders;
     // macOS writes an AppleDouble `._` companion beside each file and folder
     // it creates on FAT32 and exFAT, a cluster each (#591).

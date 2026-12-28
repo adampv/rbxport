@@ -1,49 +1,56 @@
 //! Reading files from the drive itself, and the checksum the export records.
 
-use std::{fs::File, io::{self, Read}, path::Path, time::{Duration, Instant}};
+use crate::{song::{self, Long, Song}, Options};
+use std::{fs::File, io::{self, Read}, path::{Path, PathBuf}, time::{Duration, Instant}};
 
 /// Reads whole files and counts what that cost.
 pub(crate) struct Reader {
-    pub from_drive: bool,
+    from_drive: bool,
+    hold: u64,
     pub bytes: u64,
     pub waited: Duration,
 }
 
-/// Songs longer than this are compared by checksum and not decoded, so that
-/// several long recordings at once do not fill the memory of a tablet.
-const HELD: u64 = 256 << 20;
-
 /// A song that was read to its end.
 pub(crate) enum Sound {
     Whole(Vec<u8>),
-    Sum { size: u64, sum: u64 },
+    /// Too long to hold. `part` is how much of it may be in memory at once.
+    Long { path: PathBuf, part: u64, size: u64, sum: u64 },
 }
 
 impl Sound {
     pub fn size(&self) -> u64 {
         match self {
             Self::Whole(bytes) => bytes.len() as u64,
-            Self::Sum { size, .. } => *size,
+            Self::Long { size, .. } => *size,
         }
     }
 
     pub fn sum(&self) -> u64 {
         match self {
             Self::Whole(bytes) => export_hash(bytes),
-            Self::Sum { sum, .. } => *sum,
+            Self::Long { sum, .. } => *sum,
+        }
+    }
+
+    /// Looks at the song itself. A long one is read once more for that.
+    pub fn inspect(self, extension: &str, decode: bool) -> io::Result<Song> {
+        match self {
+            Self::Whole(bytes) => Ok(song::inspect(bytes, extension, decode)),
+            Self::Long { path, part, .. } => Long::open(&path, part).map(|long| song::inspect_long(long, extension, decode)),
         }
     }
 }
 
 impl Reader {
-    pub fn new(from_drive: bool) -> Self {
-        Self { from_drive, bytes: 0, waited: Duration::ZERO }
+    pub fn new(options: &Options<'_>) -> Self {
+        Self { from_drive: options.from_drive, hold: options.hold, bytes: 0, waited: Duration::ZERO }
     }
 
     /// Reads a song, and keeps it when it is not too long.
     pub fn song(&mut self, path: &Path) -> io::Result<Sound> {
         let size = path.metadata()?.len();
-        if size <= HELD {
+        if size <= self.hold {
             return self.read(path).map(Sound::Whole);
         }
         let started = Instant::now();
@@ -57,7 +64,7 @@ impl Reader {
         }
         self.bytes += size;
         self.waited += started.elapsed();
-        Ok(Sound::Sum { size, sum })
+        Ok(Sound::Long { path: path.to_owned(), part: self.hold.clamp(1 << 10, 16 << 20), size, sum })
     }
 
     pub fn read(&mut self, path: &Path) -> io::Result<Vec<u8>> {
@@ -164,7 +171,7 @@ mod tests {
         let bytes: Vec<u8> = (0..3_000_000_u32).map(|n| n.to_le_bytes()[0]).collect();
         std::fs::write(&path, &bytes).unwrap();
         assert_eq!(export_hash_of(&path).unwrap(), export_hash(&bytes));
-        let mut reader = Reader::new(true);
+        let mut reader = Reader::new(&Options::default());
         assert_eq!(reader.read(&path).unwrap(), bytes);
         assert_eq!(reader.bytes, 3_000_000);
     }

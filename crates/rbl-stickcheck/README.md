@@ -23,9 +23,23 @@ downloads, before any export. `stick` checks a stick after the export:
 Unplug the stick and plug it in again before the check. Until then the computer may answer from memory, whatever the
 program asks for. After a stick was in a player, add `--used`: players write to the library themselves.
 
-It ends with 0 when everything plays, 1 when something will not, 2 when it could not run. `--json` prints the whole report.
+It ends with 0 when nothing is broken, 1 when something will not play, 2 when it could not run. Warnings do not change
+that: read them, too. `--json` prints the whole report.
 
 A folder that a cloud service keeps online has to be made available offline first: the check reads every byte.
-Recordings above 256 MB are compared by checksum and not decoded.
+Recordings above 256 MB are read twice, once for the checksum and once to decode them.
+
+## When it finds something
+
+- A song is broken, and `songs` says the same of the original: replace the original, and save to the stick again. A new
+  stick does not help.
+- Anything else is missing, damaged or not as the export wrote it: erase the stick or take another one, save to it, and
+  check it again. Saving once more to the same stick does not repair it, because the app trusts sizes and dates.
+
+## What the app checks itself
+
+At the end of every save, rbxport compares its two libraries, and the files it has just written. With **Verify all files
+(slower)** in Preferences › USB Export, the next save starts by comparing every file on the stick with the record of the
+export. It stops when one differs, repairs nothing, and does not notice a song that was broken on the computer already.
 
 Which player takes which format is in `src/players.rs`, collected from the manuals.

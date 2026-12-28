@@ -17,8 +17,9 @@ fn pcm_ms(sound: u64, rate: u32, channels: u32, bits: u32) -> Option<u64> {
     (frame > 0 && rate > 0).then(|| ms(sound / frame, rate))
 }
 
-/// Reads up to the start of the sound, and how much of it is there.
-pub(super) fn wav(bytes: &[u8]) -> Facts {
+/// Reads up to the start of the sound, and how much of it is there. `length` is that of the file, of which `bytes`
+/// may only be the start. So it is in the two below.
+pub(super) fn wav(bytes: &[u8], length: u64) -> Facts {
     let mut facts = Facts { kind: Kind::Wav, ..Facts::default() };
     let long = !bytes.starts_with(b"RIFF");
     let (mut at, mut long_size) = (12_usize, None);
@@ -39,7 +40,7 @@ pub(super) fn wav(bytes: &[u8]) -> Facts {
                 facts.bits = le16(bytes, body + 14).unwrap_or(0);
             }
             b"data" => {
-                let there = bytes.len().saturating_sub(body) as u64;
+                let there = length.saturating_sub(body as u64);
                 let promised = if long && size == u32::MAX { long_size.unwrap_or(0) } else { u64::from(size) };
                 facts.length_missing = promised == 0 || (!long && size == u32::MAX);
                 let promised = if facts.length_missing { there } else { promised };
@@ -70,7 +71,7 @@ fn extended(bytes: &[u8], at: usize) -> Option<u32> {
     u32::try_from(mantissa.checked_shr(shift)?).ok()
 }
 
-pub(super) fn aiff(bytes: &[u8]) -> Facts {
+pub(super) fn aiff(bytes: &[u8], length: u64) -> Facts {
     let mut facts = Facts { kind: Kind::Aiff, ..Facts::default() };
     let (mut at, mut frames, mut there) = (12_usize, 0_u64, None);
     while let (Some(id), Some(size)) = (bytes.get(at..at + 4), be32(bytes, at + 4)) {
@@ -91,7 +92,7 @@ pub(super) fn aiff(bytes: &[u8]) -> Facts {
             }
             b"SSND" => {
                 let skip = be32(bytes, body).map_or(0, |offset| 8 + offset as usize);
-                there = Some((bytes.len().saturating_sub(body + skip) as u64).min(u64::from(size).saturating_sub(skip as u64)));
+                there = Some(length.saturating_sub((body + skip) as u64).min(u64::from(size).saturating_sub(skip as u64)));
             }
             _ => {}
         }
@@ -110,7 +111,7 @@ pub(super) fn aiff(bytes: &[u8]) -> Facts {
 }
 
 /// `start` is where `fLaC` stands, after any ID3 tag.
-pub(super) fn flac(bytes: &[u8], start: usize) -> Facts {
+pub(super) fn flac(bytes: &[u8], start: usize, length: u64) -> Facts {
     let mut facts = Facts { kind: Kind::Flac, ..Facts::default() };
     let info = start + 8;
     if let (Some(high), Some(low)) = (be32(bytes, info + 10), be32(bytes, info + 14)) {
@@ -122,7 +123,7 @@ pub(super) fn flac(bytes: &[u8], start: usize) -> Facts {
         facts.length_missing = samples == 0;
     }
     if let Some(promised) = facts.promised_ms.filter(|promised| *promised > 0) {
-        facts.kbps = u32::try_from(bytes.len() as u64 * 8 / promised).unwrap_or(0);
+        facts.kbps = u32::try_from(length * 8 / promised).unwrap_or(0);
     }
     facts
 }

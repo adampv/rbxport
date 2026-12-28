@@ -136,7 +136,7 @@ fn converted_audio_path(
 fn audio_leaf(directory: &Path, name: &str) -> Result<Option<std::fs::Metadata>> {
     match std::fs::symlink_metadata(directory.join(name)) {
         Ok(metadata) => Ok(Some(metadata)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => Ok(None),
         Err(error) if is_device_gone(&error) => Err(ExportError::DeviceGone),
         Err(error) => Err(error.into()),
     }

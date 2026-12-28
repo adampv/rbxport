@@ -55,6 +55,9 @@ pub fn judge(facts: &Facts) -> Playable {
     if matches!(facts.kind, Kind::Ogg | Kind::Unknown | Kind::WebPage) {
         return Playable::Nowhere(format!("No player plays {}.", facts.kind.name()));
     }
+    if facts.compressed {
+        return Playable::Nowhere(format!("The sound in this {} is compressed, which no player takes.", facts.kind.name()));
+    }
     if facts.float {
         return Playable::Nowhere("It is 32-bit floating point, which no player takes.".into());
     }
@@ -80,6 +83,27 @@ pub fn judge(facts: &Facts) -> Playable {
     }
 }
 
+/// What to do about a song that not every player takes.
+#[must_use]
+pub fn advice(facts: &Facts) -> &'static str {
+    if converts(facts) {
+        "The export's setting \"Maximum CDJ compatibility\" converts it."
+    } else {
+        "No setting converts it: save it with 16 or 24 bits, 44.1 or 48 kHz and two channels first."
+    }
+}
+
+/// Whether the export's setting "Maximum CDJ compatibility" makes another file of it that every player takes. It
+/// copies a WAV of 16 or 24 bits as it is, whatever its sample rate, and opens neither Ogg nor more than two channels
+/// [OBS `rbl_audio::compatibility::inspect`].
+fn converts(facts: &Facts) -> bool {
+    match facts.kind {
+        Kind::Ogg | Kind::Unknown | Kind::WebPage => false,
+        Kind::Wav if !facts.float && !facts.compressed && facts.bits <= 24 => false,
+        _ => facts.channels <= 2,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,5 +122,14 @@ mod tests {
         assert!(matches!(judge(&facts(Kind::Wav, 44_100, 32)), Playable::Nowhere(_)));
         assert!(matches!(judge(&Facts { float: true, ..facts(Kind::Wav, 44_100, 32) }), Playable::Nowhere(_)));
         assert!(matches!(judge(&facts(Kind::Ogg, 44_100, 0)), Playable::Nowhere(_)));
+        assert!(matches!(judge(&Facts { compressed: true, ..facts(Kind::Wav, 44_100, 4) }), Playable::Nowhere(_)));
+    }
+
+    #[test]
+    fn the_setting_is_only_promised_where_it_helps() {
+        assert!(converts(&facts(Kind::Flac, 96_000, 24)) && converts(&facts(Kind::Aiff, 96_000, 24)) && converts(&facts(Kind::Alac, 44_100, 16)));
+        assert!(converts(&facts(Kind::Wav, 44_100, 32)) && converts(&Facts { compressed: true, ..facts(Kind::Wav, 44_100, 4) }));
+        assert!(!converts(&facts(Kind::Wav, 96_000, 24)) && !converts(&facts(Kind::Wav, 192_000, 16)) && !converts(&facts(Kind::Ogg, 44_100, 0)));
+        assert!(!converts(&Facts { channels: 6, ..facts(Kind::Aiff, 48_000, 24) }));
     }
 }

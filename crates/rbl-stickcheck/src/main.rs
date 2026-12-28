@@ -17,8 +17,8 @@ Checks music for DJ players. It only reads and never changes a file.
   --json         print the whole report as JSON
 
 A stick is only proven after it was unplugged and plugged in again: before that the
-computer may answer from its memory. Ends with 0 when nothing is wrong, 1 when
-something will not play and 2 when the check could not run.";
+computer may answer from its memory. Ends with 0 when nothing is broken, also with
+warnings, 1 when something will not play and 2 when the check could not run.";
 
 /// Warnings and notes of one kind shown without `--all`.
 const SHOWN: usize = 5;
@@ -83,6 +83,26 @@ fn main() -> ExitCode {
     if report.verdict() == Verdict::NotReady || report.verdict() == Verdict::Unfinished { ExitCode::from(1) } else { ExitCode::SUCCESS }
 }
 
+/// What to do about a stick that is not ready, unless the problem itself says so.
+fn what_now(report: &Report) -> &'static str {
+    const STOPPED: [&str; 2] = ["unfinished-export", "stopped-export"];
+    const LOST: [&str; 12] = [
+        "missing-song", "changed-song", "wrong-size", "missing-analysis", "changed-analysis", "damaged-analysis", "wrong-analysis",
+        "missing-library", "damaged-library", "unreadable-library", "unreadable-name", "unreadable",
+    ];
+    let any = |codes: &[&str]| report.problems.iter().any(|problem| problem.level == Level::Error && codes.contains(&problem.code));
+    if any(&STOPPED) {
+        ""
+    } else if any(&LOST) {
+        "\nThe stick does not hold what the export wrote. Another save does not repair that, because it trusts sizes and dates.\n\
+         Erase the stick or take another one, save to it, and check it again."
+    } else if report.songs_as_exported == report.songs {
+        "\nThe songs are as they were copied, so what is wrong with one is wrong on the computer, too. Replace it there and save again."
+    } else {
+        ""
+    }
+}
+
 fn time(seconds: u64) -> String {
     match seconds {
         0..=99 => format!("{seconds} s"),
@@ -117,7 +137,7 @@ fn print(asked: &Asked, report: &Report) {
         Verdict::Ready => println!("ALL GOOD. Every song is whole."),
         Verdict::ReadyWithWarnings if asked.stick => println!("READY, with {} warnings.", count(Level::Warning)),
         Verdict::ReadyWithWarnings => println!("NO BROKEN SONGS, but {} warnings.", count(Level::Warning)),
-        Verdict::NotReady if asked.stick => println!("NOT READY. Something is wrong with {} files.", files(Level::Error)),
+        Verdict::NotReady if asked.stick => println!("NOT READY. Something is wrong with {} files.{}", files(Level::Error), what_now(report)),
         Verdict::NotReady => println!("{} BROKEN SONGS.", files(Level::Error)),
         Verdict::Unfinished => println!("NOT FINISHED. The check was stopped."),
     }

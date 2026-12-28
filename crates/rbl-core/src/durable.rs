@@ -247,6 +247,8 @@ fn in_stored_form(path: &Path, operation: impl Fn(&Path) -> std::io::Result<()>)
 /// in when it was given in another; see [`name_forms`]. `to` is created
 /// under the name given.
 pub fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    half_done::tests::ask(from, Some(to))?;
     in_stored_form(from, |from| std::fs::rename(from, to))
 }
 
@@ -873,7 +875,7 @@ impl Publication {
     pub fn rollback(&self) -> std::io::Result<()> {
         self.check_root()?;
         write(&self.journal.join(".rollback"), b"1")?;
-        Self::rollback_at(&self.root, &self.journal)
+        half_done::go_back(&self.root, &self.journal)
     }
 
     pub fn rollback_pending(root: &Path, name: &str) -> std::io::Result<()> {
@@ -886,7 +888,7 @@ impl Publication {
         let _lock = lock_bound(root, bound)?;
         let journal = root.join(name);
         write(&journal.join(".rollback"), b"1")?;
-        Self::rollback_at(root, &journal)
+        half_done::go_back(root, &journal)
     }
 
     /// Seal a late validation receipt without losing the journal's expected image.
@@ -914,7 +916,6 @@ impl Publication {
         validate_paths(&entries.iter().map(|e| e.path.clone()).collect::<Vec<_>>())?;
         let rollback_journals = rollback_journal_guards(journal, &entries);
         check_rollback_journal_guards(root, &rollback_journals)?;
-        half_done::settle(root, journal, &entries, &Self::moves(journal)?, true)?;
         for (to, from) in Self::moves(journal)? {
             check(&from, RecoveryPoint::Before)?;
             check(&to, RecoveryPoint::Before)?;
@@ -1003,6 +1004,7 @@ impl Publication {
         if bound.is_none() { create_dir_all(root)?; }
         let lock = lock_bound(root, bound)?;
         let journal = root.join(name);
+        half_done::clear_the_way(root, &journal)?;
         if journal.try_exists()? {
             Self::finish(root, &journal, FinishMode::Replay)?;
         }
@@ -1086,6 +1088,7 @@ impl Publication {
     ) -> Result<bool, E> {
         self.check_root()?;
         validate_paths(paths)?;
+        half_done::clear_the_ways(&self.root, paths)?;
         self.prepare_overlapping_moves(paths)?;
         let moves = Self::moves(self.stage.path())?;
         let mut entries = Vec::with_capacity(paths.len());
@@ -1157,7 +1160,7 @@ impl Publication {
                 return Err(std::io::Error::other("Staged relocation changed before intent").into());
             }
         }
-        half_done::prepare(&self.root, self.stage.path(), &mut entries, &moves)?;
+        let new_folders = half_done::prepare(&self.root, self.stage.path(), &mut entries, &moves)?;
         write(
             &self.stage.path().join("publication.json"),
             &serde_json::to_vec(&entries).map_err(std::io::Error::from)?,
@@ -1170,6 +1173,7 @@ impl Publication {
             self.check_absent(path)?;
         }
         std::fs::rename(self.stage.path(), &self.journal).map_err(at("start publishing to", &self.root))?;
+        new_folders.keep();
         sync_dir(&self.root)?;
         // This publisher still holds the lock and can apply its own intent
         // without interpreting FAT timestamps as evidence of a second writer.
@@ -1229,6 +1233,7 @@ impl Publication {
         let journal = root.join(name);
         if journal.try_exists()? {
             let _lock = lock_bound(root, bound)?;
+            half_done::clear_the_way(root, &journal)?;
             if journal.try_exists()? { apply(&journal)?; }
         }
         Ok(())
@@ -1258,6 +1263,9 @@ impl Publication {
     /// writers' files that had to move under `keep/theirs`. `keep` must be
     /// on the same file system as `root`. Returns the paths left as the
     /// other writer wrote them, or `None` when there was no journal.
+    ///
+    /// A journal of this fork ([`half_done`]) keeps only the catalogs and the
+    /// receipt of the earlier versions. Its songs would fill the device.
     pub fn set_aside(root: &Path, name: &str, keep: &Path) -> std::io::Result<Option<Vec<PathBuf>>> {
         Self::set_aside_bound(root, name, keep, None)
     }
@@ -1281,6 +1289,7 @@ impl Publication {
             .filter(|entry| !is_appledouble(&entry.path))
             .map(|entry| PublicationEntry { path: publish_as(&journal, &entry), exact: true, ..entry })
             .collect();
+        if let Some(theirs) = half_done::set_aside(root, &journal, &entries, keep)? { return Ok(Some(theirs)); }
         let rollback_journals = rollback_journal_guards(&journal, &entries);
         check_rollback_journal_guards(root, &rollback_journals)?;
         create_dir_all(keep).map_err(at("create the folder", keep))?;
@@ -1381,7 +1390,7 @@ impl Publication {
 
     #[allow(clippy::too_many_lines, reason = "one ordered roll-forward over the journal")]
     fn finish(root: &Path, journal: &Path, mode: FinishMode) -> std::io::Result<()> {
-        if journal.join(".rollback").try_exists()? { return Self::rollback_at(root, journal); }
+        if journal.join(".rollback").try_exists()? { return half_done::go_back(root, journal); }
         let record = journal.join("publication.json");
         let entries: Vec<PublicationEntry> = serde_json::from_slice(
             &std::fs::read(&record).map_err(at("read the interrupted publication record", &record))?,
@@ -1399,7 +1408,7 @@ impl Publication {
         let rollback_journals = rollback_journal_guards(journal, &entries);
         check_rollback_journal_guards(root, &rollback_journals)?;
         let moves = Self::moves(journal)?;
-        if mode == FinishMode::Replay { half_done::settle(root, journal, &entries, &moves, false)?; }
+        let settled = mode == FinishMode::Replay && half_done::settle(root, journal, &entries)?;
         let incomplete = journal.join(".incomplete");
         if incomplete.try_exists()? {
             return Err(std::io::Error::other(format!(
@@ -1407,9 +1416,8 @@ impl Publication {
                 String::from_utf8_lossy(&std::fs::read(incomplete)?)
             )));
         }
-        if mode == FinishMode::Replay {
+        if mode == FinishMode::Replay && !settled {
             check_external_changes(root, journal, &entries)?;
-            half_done::refuse_lost(root, journal, &entries, &moves)?;
         }
         let root_handle = same_file::Handle::from_path(root)?;
         // The previous generation stays inside the journal until every new
@@ -1429,8 +1437,7 @@ impl Publication {
                 if source.try_exists()? && !target.try_exists()? {
                     if let Some(parent) = target.parent() { create_dir_all(parent)?; }
                     rename(&source, &target)?;
-                    sync_dir(source.parent().unwrap_or(root))?;
-                    sync_dir(target.parent().unwrap_or(root))?;
+                    sync_dirs(&[target.parent().unwrap_or(root), source.parent().unwrap_or(root)])?;
                 } else if source.try_exists()? || !target.try_exists()? {
                     return Err(std::io::Error::other("Relocated audio is ambiguous; recovery data retained"));
                 }
@@ -1489,7 +1496,7 @@ impl Publication {
                             create_dir_all(parent)?;
                         }
                         rename(&target, &previous).map_err(at("set aside the previous", &target))?;
-                        sync_dir(target.parent().unwrap_or(root))?;
+                        sync_dirs(&[previous.parent().unwrap_or(journal), target.parent().unwrap_or(root)])?;
                     }
                     if let Some(parent) = target.parent() {
                         create_dir_all(parent).map_err(at("create the folder", parent))?;
@@ -1532,7 +1539,7 @@ impl Publication {
                     create_dir_all(parent)?;
                 }
                 rename(&target, &previous).map_err(at("remove", &target))?;
-                sync_dir(target.parent().unwrap_or(root))?;
+                sync_dirs(&[previous.parent().unwrap_or(journal), target.parent().unwrap_or(root)])?;
             }
             Ok(())
         };
@@ -1666,6 +1673,7 @@ fn recheck_rollback_journals_at_catalog(root: &Path, journals: &[PathBuf], path:
 /// Stages and retired journals a previous run left at `root`. Best effort:
 /// a leftover that will not go is no reason to refuse this export.
 fn remove_leftovers(root: &Path) {
+    half_done::clear_other_leftovers(root);
     let Ok(entries) = std::fs::read_dir(root) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name();

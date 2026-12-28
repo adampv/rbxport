@@ -1,7 +1,7 @@
 //! The check of a plain folder of songs, before any export.
 
 use crate::{
-    names, players::{judge, Playable}, read::{Reader, Sound}, size, song::{self, Song}, work, Level, Options, Progress, Report,
+    names, players::{advice, judge, Playable}, read::{Reader, Sound}, size, song::Song, work, Level, Options, Progress, Report,
 };
 use std::{collections::BTreeMap, io, path::{Path, PathBuf}, time::Instant};
 
@@ -95,7 +95,7 @@ pub fn check_songs(root: &Path, options: &Options<'_>, progress: &mut dyn FnMut(
     shared_names(&songs, &mut report);
     report.songs = songs.len();
     let mut state = Progress { total: songs.len(), bytes_total: songs.iter().map(|song| song.size).sum(), ..Progress::default() };
-    let mut reader = Reader::new(options.from_drive);
+    let mut reader = Reader::new(options);
     let mut same: BTreeMap<(u64, u64), Vec<String>> = BTreeMap::new();
     let jobs = songs.into_iter().map(|found| (reader.song(&found.path), found));
     work::each(jobs, options.workers, |(read, found)| look(read, &found, options.decode), |(file, song, sum, problems)| {
@@ -164,21 +164,23 @@ fn look(read: io::Result<Sound>, found: &Found, decode: bool) -> Answer {
         }
     };
     let sum = (sound.size(), sound.sum());
-    let Sound::Whole(bytes) = sound else {
-        problems.push((Level::Note, "not-decoded", format!("At {} it was read to its end but not decoded.", size(found.size))));
-        return (found.file.clone(), None, Some(sum), problems);
+    let song = match sound.inspect(&extension(name), decode) {
+        Ok(song) => song,
+        Err(error) => {
+            problems.push((Level::Error, "unreadable", format!("It cannot be read: {error}.")));
+            return (found.file.clone(), None, Some(sum), problems);
+        }
     };
-    let song = song::inspect(bytes, &extension(name), decode);
     problems.extend(song.faults.iter().map(|fault| (fault.level, fault.code, fault.text.clone())));
     match judge(&song.facts) {
         Playable::Everywhere => {}
         Playable::NotOn(players) => problems.push((
             Level::Note, "not-on-every-player",
-            format!("{} at {} Hz is not played by {}. \"Maximum CDJ compatibility\" converts it.", song.facts.kind.name(), song.facts.rate, players.join(", ")),
+            format!("{} at {} Hz is not played by {}. {}", song.facts.kind.name(), song.facts.rate, players.join(", "), advice(&song.facts)),
         )),
         Playable::Nowhere(why) => {
             if !song.faults.iter().any(|fault| matches!(fault.code, "empty" | "not-music")) {
-                problems.push((Level::Warning, "unplayable-format", format!("{why} \"Maximum CDJ compatibility\" converts it.")));
+                problems.push((Level::Warning, "unplayable-format", format!("{why} {}", advice(&song.facts))));
             }
         }
     }

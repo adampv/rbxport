@@ -1158,7 +1158,7 @@ fn copy_stamp(path: &Path) -> Result<Option<(u64, i64)>> {
     match std::fs::metadata(path) {
         Ok(meta) if meta.is_file() => Ok(Some(source_stamp(&meta))),
         Ok(_) => Ok(None),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => Ok(None),
         Err(e) if is_device_gone(&e) => Err(ExportError::DeviceGone),
         Err(e) => Err(e.into()),
     }
@@ -1656,8 +1656,11 @@ pub fn check_my_tags_before_recovery(
 ) -> Result<()> {
     if let Some(volume) = bound { volume.check(destination)?; }
     ext_pdb::check(my_tags).map_err(ExportError::Conflict)?;
-    // The one thing that changes here: an empty file that is left of a folder goes (docs/ipad/stick-safety.md).
+    // The one thing that changes here: what a pull leaves of a folder or of a player's journal goes, see
+    // docs/ipad/stick-safety.md.
     rbl_core::durable::clear_the_first_folders(destination)?;
+    // Reading the tags would fail beside such a journal, too, but without saying why.
+    for root in ["PIONEER", ".PIONEER"] { catalogs::require_no_catalog_rollback_journal(&destination.join(root).join("rekordbox"))?; }
     check_settled_my_tags(destination, my_tags)
 }
 
@@ -4360,6 +4363,7 @@ pub fn recover_bound(destination: &Path, volume: &rbl_core::durable::VolumeIdent
 
 fn recover_checked(destination: &Path, bound: Option<&rbl_core::durable::VolumeIdentity>) -> std::io::Result<()> {
     if let Some(volume) = bound { volume.check(destination)?; }
+    rbl_core::durable::clear_the_first_folders(destination)?;
     let recovered = if legacy_recovery::pending(destination) {
         rbl_core::durable::Publication::recover_with_bound(destination, PUBLICATION, bound, legacy_recovery::recover)
     } else {
@@ -4367,8 +4371,9 @@ fn recover_checked(destination: &Path, bound: Option<&rbl_core::durable::VolumeI
     };
     match recovered {
         // Settling does not cover relocated audio, so that journal is
-        // still refused.
-        Err(error) if rbl_core::durable::is_device_changed(&error) && destination.join(PUBLICATION).join(".moves.json").exists() => return Err(error),
+        // still refused, unless it records both versions of every file.
+        Err(error) if rbl_core::durable::is_device_changed(&error) && destination.join(PUBLICATION).join(".moves.json").exists()
+            && !destination.join(PUBLICATION).join(".versions.json").exists() => return Err(error),
         Err(error) if rbl_core::durable::is_device_changed(&error) => {
             let root_name = export_root_name(destination).unwrap_or("PIONEER");
             let keep = destination.join(root_name).join(format!("rbxport/recovered-{}", rbl_core::time::unix_millis()));

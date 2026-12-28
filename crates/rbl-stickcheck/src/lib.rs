@@ -25,7 +25,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 pub use folder::check_songs;
 pub use names::{fat_faults, NameFault};
-pub use players::{judge, Playable, PLAYERS};
+pub use players::{advice, judge, Playable, PLAYERS};
 pub use read::export_hash;
 pub use song::{inspect, Facts, Fault, Kind, Song};
 pub use stick::check_stick;
@@ -114,9 +114,9 @@ impl Report {
         self.problems.push(Problem { level, code, file: file.into(), text: text.into() });
     }
 
-    /// Worst first, and otherwise in the order they were found.
+    /// Worst first, then by file: several songs are looked at at a time, and two reports of one stick should be the same.
     pub(crate) fn sort(&mut self) {
-        self.problems.sort_by_key(|problem| std::cmp::Reverse(problem.level));
+        self.problems.sort_by(|a, b| b.level.cmp(&a.level).then_with(|| a.file.cmp(&b.file)));
     }
 }
 
@@ -152,11 +152,14 @@ pub struct Options<'a> {
     pub used_since_export: bool,
     /// Songs decoded at the same time; 0 for one per processor core.
     pub workers: usize,
+    /// Songs longer than this many bytes are read twice, once for the checksum and once by the decoder, and not held
+    /// in memory: several long recordings at once would fill that of a tablet.
+    pub hold: u64,
 }
 
 impl Default for Options<'_> {
     fn default() -> Self {
-        Self { from_drive: true, decode: true, find_source: None, used_since_export: false, workers: 0 }
+        Self { from_drive: true, decode: true, find_source: None, used_since_export: false, workers: 0, hold: 256 << 20 }
     }
 }
 
@@ -168,6 +171,7 @@ impl std::fmt::Debug for Options<'_> {
             .field("find_source", &self.find_source.is_some())
             .field("used_since_export", &self.used_since_export)
             .field("workers", &self.workers)
+            .field("hold", &self.hold)
             .finish()
     }
 }
