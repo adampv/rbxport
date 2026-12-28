@@ -131,7 +131,7 @@ pub fn three_songs() -> Made {
 
 /// What was found, without the lines about the disk the tests run on.
 pub fn codes(report: &Report, from: Level) -> Vec<&'static str> {
-    let mut codes: Vec<_> = report.problems.iter().filter(|p| p.level >= from && !matches!(p.code, "not-fat32" | "full")).map(|p| p.code).collect();
+    let mut codes: Vec<_> = report.problems.iter().filter(|p| p.level >= from && !matches!(p.code, "not-fat32" | "format-unknown" | "full")).map(|p| p.code).collect();
     codes.sort_unstable();
     codes.dedup();
     codes

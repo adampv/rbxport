@@ -8,6 +8,7 @@ use crate::{
     song::{self, Song}, work, Level, Options, Problem, Progress, Report,
 };
 use library::{Library, Listed};
+use rbl_core::file_system::FileSystem;
 use rbl_export::ManifestTrack;
 use std::{collections::{BTreeMap, BTreeSet}, io, path::{Path, PathBuf}, time::Instant};
 
@@ -79,11 +80,14 @@ pub fn check_stick(root: &Path, options: &Options<'_>, progress: &mut dyn FnMut(
 }
 
 fn volume(root: &Path, report: &mut Report) {
-    if let rbl_core::file_system::FileSystem::Other(name) = rbl_core::file_system::of(root) {
-        // The name of a file system bridge says nothing about the stick.
-        if !matches!(name.as_str(), "lifs" | "0x65735546") {
+    let bridge = |name: &str| matches!(name, "lifs" | "0x65735546");
+    match rbl_core::file_system::of(root) {
+        FileSystem::Fat => {}
+        FileSystem::Other(name) if !bridge(&name) => {
             report.add(Level::Warning, "not-fat32", "", format!("The stick is not FAT32 (the system calls it {name}). FAT32 is the format every player reads; exFAT needs a newer one."));
         }
+        // The name of a file system bridge says nothing about the stick.
+        _ => report.add(Level::Note, "format-unknown", "", "The system does not say what format the stick has. FAT32 is the one every player reads; exFAT needs a newer one."),
     }
     report.free_bytes = fs2::available_space(root).ok();
     if let Some(free) = report.free_bytes.filter(|free| *free < LITTLE_SPACE) {
