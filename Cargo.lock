@@ -4173,6 +4173,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rbl-ipad"
+version = "1.14.1"
+dependencies = [
+ "swift-rs",
+]
+
+[[package]]
 name = "rbl-link"
 version = "1.14.1"
 dependencies = [
@@ -4293,6 +4300,7 @@ dependencies = [
  "rbl-devices",
  "rbl-export",
  "rbl-index",
+ "rbl-ipad",
  "rbl-link",
  "rbl-onelibrary",
  "rbl-pdb",

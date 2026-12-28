@@ -496,6 +496,8 @@ pub fn run() {
         .manage(Arc::new(crate::missing_files_request::Requests::default()))
         .manage(crate::test_port::TestPort::default())
         .setup(|app| {
+            #[cfg(target_os = "ios")]
+            mobile::audio::install(app.handle());
             // The system webview runs the whole interface, and on macOS its
             // version follows the Safari installed rather than the OS: Big Sur
             // stopped shipping Safari with its updates after 11.6. A page that

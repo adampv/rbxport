@@ -1,0 +1,14 @@
+[package]
+name = "rbl-ipad"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The parts of the iPad app that have to be written in Swift."
+
+[lints]
+workspace = true
+
+# Tauri's own plugins compile their Swift with the same crate.
+[target.'cfg(target_os = "macos")'.build-dependencies]
+swift-rs = { version = "1.0.8", features = ["build"] }

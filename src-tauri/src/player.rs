@@ -199,6 +199,9 @@ pub struct Player {
 impl Default for Player {
     /// A player on the system's audio output.
     fn default() -> Self {
+        #[cfg(target_os = "ios")]
+        return Self::with_sink(Box::new(crate::mobile::audio::open));
+        #[cfg(not(target_os = "ios"))]
         Self::with_sink(Box::new(|render, device, wish| {
             Ok(Arc::new(rbl_deck::CpalSink::open_with(render, device, wish)?) as Arc<dyn Sink>)
         }))

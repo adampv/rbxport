@@ -31,3 +31,10 @@ body > [role="menu"] { max-height: calc(100dvh - 16px); overflow-y: auto; }
   .Player-module__padCluster { justify-content: flex-start !important; gap: 10px !important; overflow-x: auto; padding: 0 8px; }
 }
 @media (max-width: 900px) { .Player-module__player[data-dual] { --s-player-right-w: 0px; } }
+
+/* Playback. The one-line player's waveform follows the finger, like the two waveforms above. */
+.SimplePlayer-module__band { touch-action: none; }
+/* The preview's stop button is 12px across. It keeps its look, and the area a finger can hit fills the row. */
+.TrackTable-module__previewStop::before { content: ""; position: absolute; inset: -9px; }
+/* Hot cue pads: 27 by 28 is too small for a finger. 38 is the most that fits the row at 1210px. */
+html:root { --s-pad-cue-w: 38px; --s-pad-cue-h: 38px; --s-pad-cue-inner: 22px; }

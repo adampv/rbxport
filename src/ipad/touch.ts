@@ -1,7 +1,7 @@
 // One finger, three meanings: move at once = scroll; hold then move = drag; hold and let go = context menu.
 // Drag is replayed as the HTML5 drag events upstream already listens for, so no upstream drop target changes.
 const HOLD = 400, SLOP = 10;
-const HANDS_OFF = "input, textarea, select, [data-testid=player-overview], [data-testid=player-detail], [role=menu], [role=slider], [role=separator]";
+const HANDS_OFF = "input, textarea, select, [data-testid=player-overview], [data-testid=player-detail], .SimplePlayer-module__band, [role=menu], [role=slider], [role=separator]";
 export function installTouchGestures(): void {
   let timer = 0, at = { x: 0, y: 0 }, from: Element | null = null, held = false, swallow = false, taken = false;
   let heading = false;
