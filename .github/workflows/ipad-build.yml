@@ -2,12 +2,18 @@ name: iPad build
 
 # Builds the iPad app on one of GitHub's Macs, starts it in a simulated iPad and keeps a screenshot. It needs
 # no Apple account and no secrets, because nothing is signed.
+#
+# It costs nothing: GitHub's standard machines are free in public repositories. Two rules keep it that way.
+# Every job checks that the repository is public. And no job may use a label ending in -large or -xlarge,
+# because GitHub charges for those everywhere.
 
 on:
   push:
     branches: [ipad]
+    paths-ignore: ["**.md"]
   pull_request:
     branches: [ipad]
+    paths-ignore: ["**.md"]
   workflow_dispatch:
 
 permissions:
@@ -24,6 +30,7 @@ defaults:
 jobs:
   # Two minutes on Linux, so that a typing error does not cost an hour on a Mac.
   page:
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -42,6 +49,7 @@ jobs:
 
   app:
     needs: page
+    if: ${{ !github.event.repository.private }}
     name: app (${{ matrix.for }})
     runs-on: xcode-27
     timeout-minutes: 120
@@ -98,19 +106,19 @@ jobs:
           pnpm tauri ios init --ci --skip-targets-install
           pnpm tauri icon src-tauri/icons/icon.png --output src-tauri/gen > /dev/null
       - name: Build
-        run: pnpm tauri ios build --ci --debug --no-sign --target ${{ matrix.target }}
+        run: |
+          pnpm tauri ios build --ci --debug --no-sign --target ${{ matrix.target }}
+          df -h . | tail -n 1 # these machines have a small disk
 
       - name: Start it in a simulated iPad
         if: matrix.for == 'simulator'
         run: scripts/ipad-simulator.sh src-tauri/gen/apple/build/arm64-sim/rbxport.app "$RUNNER_TEMP/ipad"
-      - name: Pack the app
-        if: matrix.for == 'simulator'
-        run: ditto -c -k --keepParent src-tauri/gen/apple/build/arm64-sim/rbxport.app "$RUNNER_TEMP/ipad/rbxport-simulator.zip"
 
+      # Only a picture and text, and only for a week, so that it stays far below the free storage.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && matrix.for == 'simulator'
         with:
           name: ipad-simulator
           path: ${{ runner.temp }}/ipad
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 7

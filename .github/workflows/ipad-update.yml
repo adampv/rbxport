@@ -19,6 +19,7 @@ concurrency: ipad-update
 
 jobs:
   update:
+    if: ${{ !github.event.repository.private }} # GitHub's machines are free in public repositories only
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # The token is a secret of this environment, which only the branch ipad may use. A secret of the whole
@@ -41,3 +42,4 @@ jobs:
           name: ipad-update
           path: ${{ runner.temp }}/ipad-update
           if-no-files-found: ignore
+          retention-days: 7
