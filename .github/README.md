@@ -27,6 +27,7 @@ what lets every new rbxport release be merged in.
 | Starting without desktop windows and menus | `src-tauri/src/mobile/`, `src-tauri/tauri.ios.conf.json` |
 | Finding songs again after an app update | `crates/rbl-db/src/app_folder.rs` |
 | The list of picked USB drives | `crates/rbl-devices/src/ipad.rs` |
+| Check of a finished stick: will every song on it play? Also runs on a computer today | `crates/rbl-stickcheck/` |
 | Build on GitHub's Macs, with a start in a simulated iPad | `.github/workflows/ipad-build.yml` |
 | Daily look for a new upstream release, offered as a pull request with a report | `.github/workflows/ipad-update.yml` |
 

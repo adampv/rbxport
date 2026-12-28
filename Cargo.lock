@@ -4245,6 +4245,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "rbl-stickcheck"
+version = "1.14.1"
+dependencies = [
+ "blake3",
+ "fs2",
+ "mp3lame-encoder",
+ "rbl-anlz",
+ "rbl-core",
+ "rbl-export",
+ "rbl-pdb",
+ "rustix",
+ "serde",
+ "serde_json",
+ "symphonia",
+ "tempfile",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "rbxport"
 version = "1.14.1"
 dependencies = [
