@@ -3,6 +3,7 @@ use super::*;
 use std::collections::BTreeSet;
 
 const JOURNAL: &str = ".journal";
+const RECEIPT: &str = "PIONEER/rbxport/manifest.json";
 
 /// One published file: what the stick held, what the new library holds, and where a moved one comes from.
 struct File { path: &'static str, old: Option<&'static str>, new: Option<&'static str>, from: Option<&'static str> }
@@ -24,7 +25,7 @@ const FILES: &[File] = &[
     file("Contents/C/New and empty.txt", None, Some("")),
     File { path: "Contents/D/A song that moves.mp3", old: None, new: Some("moving"), from: Some("Contents/Z/A song that moves.mp3") },
     file("PIONEER/USBANLZ/P001/0001/ANLZ0000.DAT", Some("old grid"), Some("new grid")),
-    file("PIONEER/rbxport/manifest.json", Some("{old}"), Some("{new}")),
+    file(RECEIPT, Some("{old}"), Some("{new}")),
     file("PIONEER/rekordbox/export.pdb", Some("old catalog"), Some("new catalog")),
     file("PIONEER/rekordbox/exportLibrary.db", Some("old database"), Some("new database")),
     file("PIONEER/rekordbox/exportLibrary.db-wal", Some("old log"), None),
@@ -108,6 +109,13 @@ impl Stick {
     fn journal(&self) -> PathBuf { self.root().join(JOURNAL) }
     fn kept(&self, folder: &str, path: &Path) -> PathBuf { self.journal().join(folder).join(path) }
 
+    /// What a verified publication leaves behind just before its journal is retired, with `left` as the published receipt.
+    fn sealed(&self, receipt: &str, left: Option<&str>) {
+        self.forward().iter().for_each(step);
+        put(&self.kept(".sealed", Path::new("")), RECEIPT.as_ref(), receipt);
+        match left { Some(text) => put(self.root(), RECEIPT.as_ref(), text), None => std::fs::remove_file(self.root().join(RECEIPT)).unwrap() }
+    }
+
     /// The moves of a whole publication, in their order.
     fn forward(&self) -> Vec<(PathBuf, PathBuf)> {
         let mut all = Vec::new();
@@ -179,6 +187,7 @@ fn the_stick_plays_at_almost_every_moment() {
     assert!(at("PIONEER/rekordbox/exportLibrary.db-wal") < catalogs[1], "an old log must not meet the new database");
     let taken_off = |path: &str| turn(&PublicationEntry { path: path.into(), present: false, had_target: Some(true), exact: true }, &moves);
     assert_eq!(taken_off("PIONEER/rekordbox/exportLibrary.db"), Turn::Catalog);
+    assert_eq!(taken_off(".PIONEER/rekordbox/export.pdb"), Turn::Catalog, "some sticks hide the folder");
     assert_eq!(taken_off("Contents/rekordbox/rekordbox/Song.mp3"), Turn::Removed, "an album can have any name");
 }
 
@@ -196,24 +205,41 @@ fn a_pull_inside_any_move_ends_in_the_new_library() {
     }
 }
 
-/// From every state a publication can stop in, a pull inside any move of the way back.
+/// Pulls inside every move of the way back from the state that `stopped` makes.
+fn pull_on_the_way_back(stopped: impl Fn() -> Stick) {
+    for undone in 0.. {
+        let mut last = true;
+        for how in CHECKED {
+            let stick = stopped();
+            put(&stick.journal(), ".rollback".as_ref(), "1");
+            for _ in 0..undone { if let Some(next) = stick.next_back() { step(&next); } }
+            let Some(next) = stick.next_back() else { assert_eq!(stick.recover(), previous()); continue };
+            last = false;
+            cut(&next, how);
+            assert_eq!(stick.recover(), previous(), "{how:?} while moving {next:?} back");
+        }
+        if last { break; }
+    }
+}
+
 #[test]
 fn a_pull_on_the_way_back_ends_in_the_previous_library() {
     let real = journal();
     for done in 0..=Stick::new(&real).forward().len() {
-        for undone in 0.. {
-            let mut last = true;
-            for how in CHECKED {
-                let stick = Stick::new(&real);
-                stick.forward()[..done].iter().for_each(step);
-                put(&stick.journal(), ".rollback".as_ref(), "1");
-                for _ in 0..undone { if let Some(next) = stick.next_back() { step(&next); } }
-                let Some(next) = stick.next_back() else { assert_eq!(stick.recover(), previous()); continue };
-                last = false;
-                cut(&next, how);
-                assert_eq!(stick.recover(), previous(), "{how:?} while moving {next:?} back, after {done} moves");
-            }
-            if last { break; }
+        pull_on_the_way_back(|| {
+            let stick = Stick::new(&real);
+            stick.forward()[..done].iter().for_each(step);
+            stick
+        });
+    }
+}
+
+#[test]
+fn a_verified_publication_can_still_be_taken_back() {
+    let real = journal();
+    for receipt in ["{new, sealed}", "{NEW}"] {
+        for left in [Some(receipt), Some("{new}"), Some(""), None] {
+            pull_on_the_way_back(|| { let stick = Stick::new(&real); stick.sealed(receipt, left); stick });
         }
     }
 }
@@ -276,18 +302,101 @@ fn a_song_that_is_lost_brings_the_previous_library_back() {
     }
 }
 
+/// A stick can say that data is written before it is.
+#[test]
+fn a_file_that_did_not_reach_the_stick_whole_is_not_published() {
+    let real = journal();
+    for f in FILES.iter().filter(|f| f.new.is_some_and(|text| text.len() > 3) && f.from.is_none()) {
+        let its_turn = Stick::new(&real).forward().iter().position(|(from, _)| from.ends_with(Path::new(JOURNAL).join(f.path))).unwrap();
+        for done in 0..=its_turn {
+            for left in [Some(""), Some("cut"), None] {
+                let stick = Stick::new(&real);
+                stick.forward()[..done].iter().for_each(step);
+                let waiting = stick.journal().join(f.path);
+                match left { Some(text) => std::fs::write(waiting, text).unwrap(), None => std::fs::remove_file(waiting).unwrap() }
+                let error = Publication::recover(stick.root(), JOURNAL).unwrap_err().to_string();
+                assert!(error.contains(f.path) && error.contains("Save to this device again"), "{error}");
+                assert_eq!(library(stick.root()), previous(), "{} left as {left:?} after {done} moves", f.path);
+                assert!(!stick.journal().exists(), "the next save must be able to start");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_receipt_cut_while_it_replaced_the_published_one_is_written_again() {
     let real = journal();
-    let path = Path::new("PIONEER/rbxport/manifest.json");
     for left in [None, Some(""), Some("{new}")] {
         let stick = Stick::new(&real);
-        stick.forward().iter().for_each(step);
-        put(&stick.kept(".sealed", Path::new("")), path, "{new, sealed}");
-        match left { Some(text) => put(stick.root(), path, text), None => std::fs::remove_file(stick.root().join(path)).unwrap() }
+        stick.sealed("{new, sealed}", left);
         let mut expected = new();
-        expected.insert(path.into(), if left == Some("{new}") { "{new}" } else { "{new, sealed}" }.into());
+        expected.insert(RECEIPT.into(), if left == Some("{new}") { "{new}" } else { "{new, sealed}" }.into());
         assert_eq!(stick.recover(), expected);
+    }
+}
+
+/// A version without this module misses the receipt, puts the previous one back, and refuses the stick from then on.
+#[test]
+fn a_stick_that_an_older_version_gave_up_on_is_finished() {
+    let real = journal();
+    let stick = Stick::new(&real);
+    stick.sealed("{new, sealed}", Some("{old}"));
+    put(&stick.journal(), ".incomplete".as_ref(), RECEIPT);
+    let mut expected = new();
+    expected.insert(RECEIPT.into(), "{new, sealed}".into());
+    assert_eq!(stick.recover(), expected);
+}
+
+/// A Mac collects the changes to a folder and may write them in any order, so a file can lose its old name first.
+#[test]
+fn a_file_without_any_name_does_not_block_the_stick() {
+    let real = journal();
+    for at in 0..Stick::new(&real).forward().len() {
+        for half in [false, true] {
+            let stick = Stick::new(&real);
+            let (from, to) = &stick.forward()[at];
+            stick.forward()[..at].iter().for_each(step);
+            let image = from.starts_with(stick.journal());
+            let song = from.ends_with("Contents/Z/A song that moves.mp3");
+            if half {
+                cut(&(from.clone(), to.clone()), Cut::HalfTheOldNameGone);
+                std::fs::remove_file(to).unwrap();
+            } else {
+                std::fs::remove_file(from).unwrap();
+            }
+            let mut expected = new();
+            let result = Publication::recover(stick.root(), JOURNAL);
+            if image || (song && !half) {
+                let error = result.unwrap_err().to_string();
+                assert!(error.contains("Save to this device again"), "{from:?}: {error}");
+                expected = previous();
+                if song { expected.remove(Path::new("Contents/Z/A song that moves.mp3")); }
+            }
+            assert_eq!(stick.recover(), expected, "{from:?}, half gone: {half}");
+        }
+    }
+}
+
+/// Once a previous file is lost, only the new library is left to go to, also through another pull.
+#[test]
+fn a_library_that_is_not_whole_any_more_is_not_put_back() {
+    let real = journal();
+    for path in ["Contents/A/A song with a new recording.mp3", "PIONEER/rekordbox/export.pdb"] {
+        for how in CHECKED {
+            let stick = Stick::new(&real);
+            put(&stick.journal(), ".verification-required".as_ref(), "1");
+            let all = stick.forward();
+            let at = all.iter().position(|(from, _)| *from == stick.root().join(path)).unwrap();
+            all[..at].iter().for_each(step);
+            std::fs::remove_file(&all[at].0).unwrap();
+            settle(stick.root(), &stick.journal(), &stick.entries, &stick.moves, false).unwrap();
+            cut(&all[at + 1], how);
+            Publication::recover(stick.root(), JOURNAL).unwrap();
+            assert_eq!(library(stick.root()), new(), "{how:?}, {path}");
+            let error = Publication::rollback_pending(stick.root(), JOURNAL).unwrap_err().to_string();
+            assert!(error.contains(path) && error.contains("Erase the device"), "{error}");
+            assert_eq!(library(stick.root()), new());
+        }
     }
 }
 

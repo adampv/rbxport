@@ -1397,6 +1397,7 @@ impl Publication {
         let rollback_journals = rollback_journal_guards(journal, &entries);
         check_rollback_journal_guards(root, &rollback_journals)?;
         let moves = Self::moves(journal)?;
+        if mode == FinishMode::Replay { half_done::settle(root, journal, &entries, &moves, false)?; }
         let incomplete = journal.join(".incomplete");
         if incomplete.try_exists()? {
             return Err(std::io::Error::other(format!(
@@ -1405,7 +1406,6 @@ impl Publication {
             )));
         }
         if mode == FinishMode::Replay {
-            half_done::settle(root, journal, &entries, &moves, false)?;
             check_external_changes(root, journal, &entries)?;
             half_done::refuse_lost(root, journal, &entries, &moves)?;
         }
