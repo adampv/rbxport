@@ -38,7 +38,7 @@ pub enum Level {
     Note,
     /// Plays on some players and not on others, or may sound wrong.
     Warning,
-    /// A song or the whole stick will fail.
+    /// A song or the whole stick will fail, or there is no way to tell.
     Error,
 }
 

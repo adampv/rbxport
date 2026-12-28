@@ -121,7 +121,7 @@ fn print(asked: &Asked, report: &Report) {
         Verdict::NotReady => println!("{} BROKEN SONGS.", files(Level::Error)),
         Verdict::Unfinished => println!("NOT FINISHED. The check was stopped."),
     }
-    for (level, heading) in [(Level::Error, "Will not play"), (Level::Warning, "Warnings"), (Level::Note, "Good to know")] {
+    for (level, heading) in [(Level::Error, "Fix this first"), (Level::Warning, "Warnings"), (Level::Note, "Good to know")] {
         let mut left: Vec<&Problem> = report.problems.iter().filter(|problem| problem.level == level).collect();
         if left.is_empty() {
             continue;
