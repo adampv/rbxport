@@ -58,10 +58,11 @@ git log --grep="cherry picked from commit" --format="%h %s" v1.14.1..ipad
 
 ## The update job
 
-`.github/workflows/ipad-update.yml` does steps 1 to 4 once a day, through `scripts/ipad-update.sh`. When upstream
-has a new release (nightly builds do not count), it merges it on a branch `sync/<release>` and opens a pull request
-into `ipad` with the report as its text. It never changes `ipad` itself. To start it by hand: Actions > iPad update >
-Run workflow. On your own computer, the script without a token tries everything and pushes nothing.
+`.github/workflows/ipad-update.yml` does steps 1 to 4 once a day, through `scripts/ipad-update.sh`. When upstream has
+a new release (nightly builds do not count), it merges it on a branch `sync/<release>` and opens a pull request into
+`ipad` with the report as its text. It never changes `ipad` itself. To start it by hand: Actions > iPad update > Run
+workflow, which GitHub shows once `ipad` is the default branch. On your own computer, the script without a token tries
+everything and pushes nothing.
 
 | The job says | What to do |
 | --- | --- |
@@ -75,8 +76,9 @@ release is in `ipad`, and the next update conflicts with everything. In Settings
 ### Setting it up, once
 
 1. Settings > General: make `ipad` the default branch. GitHub starts scheduled jobs from the default branch only.
-2. Actions: turn workflows on (a fork starts with them off). Then turn off upstream's own jobs "Sync support status" and
-   "Label issue platform", which need upstream's secrets.
+2. Actions: turn workflows on (a fork starts with them off). Then open "iPad update" and see whether it is enabled:
+   GitHub starts a fork with its scheduled jobs off. Upstream's own jobs "Sync support status" and "Label issue platform"
+   stay off, because they need upstream's secrets.
 3. Settings > Environments: create `ipad-update`. Under "Deployment branches and tags" choose selected branches and
    add `ipad`. Without that rule, a workflow file that arrives with a release could use the token.
 4. Your account's Settings > Developer settings > Fine-grained tokens: create one for this repository only, with
