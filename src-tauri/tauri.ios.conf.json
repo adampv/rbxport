@@ -1,3 +1,21 @@
 {
-  "app": { "windows": [{ "label": "main" }] }
+  "$schema": "https://schema.tauri.app/config/2",
+  "identifier": "fork.rbxport.ipad",
+  "build": {
+    "beforeDevCommand": "pnpm exec vite --config vite.ipad.config.ts",
+    "beforeBuildCommand": "pnpm exec tsc --noEmit && pnpm exec vite build --config vite.ipad.config.ts --outDir dist/ipad --emptyOutDir",
+    "frontendDist": "../dist/ipad"
+  },
+  "app": {
+    "windows": [{ "label": "main" }]
+  },
+  "bundle": {
+    "resources": null,
+    "createUpdaterArtifacts": false,
+    "iOS": {
+      "minimumSystemVersion": "16.4",
+      "frameworks": ["Accelerate", "AudioToolbox", "AVFAudio"]
+    }
+  },
+  "plugins": { "updater": null }
 }

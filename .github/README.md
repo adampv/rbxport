@@ -27,9 +27,11 @@ what lets every new rbxport release be merged in.
 | Starting without desktop windows and menus | `src-tauri/src/mobile/`, `src-tauri/tauri.ios.conf.json` |
 | Finding songs again after an app update | `crates/rbl-db/src/app_folder.rs` |
 | The list of picked USB drives | `crates/rbl-devices/src/ipad.rs` |
-| Report on what an upstream update means for the iPad | `scripts/ipad-update-report.py` |
+| Build on GitHub's Macs, with a start in a simulated iPad | `.github/workflows/ipad-build.yml` |
+| Daily look for a new upstream release, offered as a pull request with a report | `.github/workflows/ipad-update.yml` |
 
 - [Rules for iPad code](../docs/ipad/README.md)
+- [Building the app and putting it on your own iPad](../docs/ipad/building.md)
 - [Bringing over an upstream release](../docs/ipad/updating.md)
 
 ## Licence

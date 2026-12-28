@@ -1,0 +1,116 @@
+name: iPad build
+
+# Builds the iPad app on one of GitHub's Macs, starts it in a simulated iPad and keeps a screenshot. It needs
+# no Apple account and no secrets, because nothing is signed.
+
+on:
+  push:
+    branches: [ipad]
+  pull_request:
+    branches: [ipad]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ipad-build-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash # stops at the first error, also inside a pipe
+
+jobs:
+  # Two minutes on Linux, so that a typing error does not cost an hour on a Mac.
+  page:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tsc --noEmit
+      - run: pnpm exec eslint src/ipad --max-warnings 0
+      - run: pnpm exec vite build --config vite.ipad.config.ts --outDir dist/ipad --emptyOutDir
+
+  app:
+    needs: page
+    name: app (${{ matrix.for }})
+    runs-on: xcode-27
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - for: simulator
+            target: aarch64-sim
+            rust: aarch64-apple-ios-sim
+          # Compiles and links for a real iPad. Installing it there needs a signature, so that part is
+          # done on a Mac with an Apple account.
+          - for: iPad
+            target: aarch64
+            rust: aarch64-apple-ios
+    env:
+      # Line numbers in crash reports, without the rest of the debug data, which would fill the disk.
+      # Not 0: the Swift parts would then be built for release, and Xcode 27 cannot link those with
+      # Tauri before 2.12.3.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      HOMEBREW_NO_AUTO_UPDATE: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Choose the newest finished Xcode that has a simulator of the same version
+        run: |
+          simulators=$(xcrun simctl list runtimes -j | jq -r '.runtimes[] | select(.isAvailable and .platform == "iOS") | .version | split(".")[:2] | join(".")')
+          newest=$(for xcode in /Applications/Xcode_27*.app; do
+            # Links are second names. Betas and release candidates say so in their name.
+            if [ -L "$xcode" ] || [[ $xcode == *[Bb]eta* || $xcode == *Candidate* ]]; then continue; fi
+            sdk=$(DEVELOPER_DIR=$xcode xcrun --sdk iphonesimulator --show-sdk-version | cut -d. -f1,2)
+            if grep -qx "$sdk" <<< "$simulators"; then echo "$sdk $xcode"; fi
+          done | sort -t . -k 2 -n | tail -n 1 | cut -d ' ' -f 2)
+          sudo xcode-select --switch "${newest:?no Xcode 27 here has a simulator of its own version}"
+          xcodebuild -version
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: rustup toolchain install --profile minimal && rustup target add ${{ matrix.rust }} # version: rust-toolchain.toml
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}
+          cache-on-failure: true
+          save-if: ${{ github.event_name != 'pull_request' }}
+
+      - name: Make the Xcode project # also installs xcodegen and libimobiledevice
+        run: |
+          pnpm tauri ios init --ci --skip-targets-install
+          pnpm tauri icon src-tauri/icons/icon.png --output src-tauri/gen > /dev/null
+      - name: Build
+        run: pnpm tauri ios build --ci --debug --no-sign --target ${{ matrix.target }}
+
+      - name: Start it in a simulated iPad
+        if: matrix.for == 'simulator'
+        run: scripts/ipad-simulator.sh src-tauri/gen/apple/build/arm64-sim/rbxport.app "$RUNNER_TEMP/ipad"
+      - name: Pack the app
+        if: matrix.for == 'simulator'
+        run: ditto -c -k --keepParent src-tauri/gen/apple/build/arm64-sim/rbxport.app "$RUNNER_TEMP/ipad/rbxport-simulator.zip"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && matrix.for == 'simulator'
+        with:
+          name: ipad-simulator
+          path: ${{ runner.temp }}/ipad
+          if-no-files-found: ignore
+          retention-days: 14

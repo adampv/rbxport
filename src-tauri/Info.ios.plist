@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Extra entries for the iPad app's Info.plist. Tauri puts them on top of its own entries and of the ones in
+  Info.plist (the Mac's), so a key here wins.
+-->
+<plist version="1.0">
+<dict>
+  <!-- The start-up that iPadOS 27 demands. Tauri's window library supplies the scene itself, so no
+       UISceneConfigurations are needed. One window only: the engine expects one library window. -->
+  <key>UIApplicationSceneManifest</key>
+  <dict>
+    <key>UIApplicationSupportsMultipleScenes</key>
+    <false/>
+  </dict>
+
+  <!-- The app's own folder shows in Files and in the Finder: a way in for music, a way out for backups. -->
+  <key>UIFileSharingEnabled</key>
+  <true/>
+  <key>LSSupportsOpeningDocumentsInPlace</key>
+  <true/>
+
+  <!-- PRO DJ LINK: iPadOS shows this text when the app first looks for players on the network. -->
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>rbxport looks for DJ players and mixers on your network, so that they can load tracks from this iPad.</string>
+
+  <!-- Writing a USB stick goes on while the app is in the background. The names must start with the app's
+       identifier; ".*" stands for one name per export. -->
+  <key>BGTaskSchedulerPermittedIdentifiers</key>
+  <array>
+    <string>$(PRODUCT_BUNDLE_IDENTIFIER).export.*</string>
+  </array>
+
+  <!-- The Mac's Info.plist switches AppleScript on. There is none on an iPad. -->
+  <key>NSAppleScriptEnabled</key>
+  <false/>
+</dict>
+</plist>

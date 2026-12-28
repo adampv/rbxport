@@ -35,3 +35,6 @@ cargo test --workspace
 ```
 
 The desktop app has to keep working too. It never compiles the iPad files.
+
+GitHub's Macs build the app after every push to `ipad` and start it in a simulated iPad. The run keeps a
+screenshot. See [building.md](building.md) for a real iPad.
