@@ -9,7 +9,7 @@ name: iPad build
 
 on:
   push:
-    branches: [ipad]
+    branches: [ipad, "draft/**"]
     paths-ignore: ["**.md"]
   pull_request:
     branches: [ipad]
