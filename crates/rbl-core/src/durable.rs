@@ -4,6 +4,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+mod half_done;
 mod staged_sync;
 
 /// Flushes a directory's entries to the device, with [`flush`].
@@ -911,6 +912,7 @@ impl Publication {
         validate_paths(&entries.iter().map(|e| e.path.clone()).collect::<Vec<_>>())?;
         let rollback_journals = rollback_journal_guards(journal, &entries);
         check_rollback_journal_guards(root, &rollback_journals)?;
+        half_done::settle(root, journal, &entries, &Self::moves(journal)?, true)?;
         for (to, from) in Self::moves(journal)? {
             check(&from, RecoveryPoint::Before)?;
             check(&to, RecoveryPoint::Before)?;
@@ -1153,6 +1155,7 @@ impl Publication {
                 return Err(std::io::Error::other("Staged relocation changed before intent").into());
             }
         }
+        half_done::prepare(&self.root, self.stage.path(), &mut entries, &moves)?;
         write(
             &self.stage.path().join("publication.json"),
             &serde_json::to_vec(&entries).map_err(std::io::Error::from)?,
@@ -1402,7 +1405,9 @@ impl Publication {
             )));
         }
         if mode == FinishMode::Replay {
+            half_done::settle(root, journal, &entries, &moves, false)?;
             check_external_changes(root, journal, &entries)?;
+            half_done::refuse_lost(root, journal, &entries, &moves)?;
         }
         let root_handle = same_file::Handle::from_path(root)?;
         // The previous generation stays inside the journal until every new
