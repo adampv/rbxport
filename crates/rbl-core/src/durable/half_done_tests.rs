@@ -1,9 +1,12 @@
-//! Cuts a publication inside every one of its moves, the way a pulled FAT stick does, and recovers it.
+//! Pulls a stick out inside every single move of a publication, of its way back and of their repair, damages what is on
+//! it, lets another program write to it, and looks at what the next start makes of it.
 use super::*;
-use std::collections::BTreeSet;
+use std::{cell::Cell, fmt::Write as _};
 
 const JOURNAL: &str = ".journal";
 const RECEIPT: &str = "PIONEER/rbxport/manifest.json";
+const CATALOG: &str = "PIONEER/rekordbox/export.pdb";
+const DATABASE: &str = "PIONEER/rekordbox/exportLibrary.db";
 
 /// One published file: what the stick held, what the new library holds, and where a moved one comes from.
 struct File { path: &'static str, old: Option<&'static str>, new: Option<&'static str>, from: Option<&'static str> }
@@ -12,318 +15,721 @@ const fn file(path: &'static str, old: Option<&'static str>, new: Option<&'stati
     File { path, old, new, from: None }
 }
 
-/// Every kind of change, among them the empty files that could be mistaken for a leftover.
+const MOVED: File = File { path: "Contents/D/A song that moves.mp3", old: None, new: Some("moving"), from: Some("Contents/Z/A song that moves.mp3") };
+
+/// Every kind of change.
 const FILES: &[File] = &[
     file("Contents/A/A song with a new recording.mp3", Some("first recording"), Some("second recording, longer")),
     file("Contents/A/Same length as before.mp3", Some("AAAA"), Some("BBBB")),
     file("Contents/A/Nothing changed at all.mp3", Some("same"), Some("same")),
+    file("Contents/B/Émilie 1. Überraschung.mp3", None, Some("new song")),
+    file("Contents/B/No longer wanted.mp3", Some("old song"), None),
+    MOVED,
+    file("Contents/E/A new album/Its first song.mp3", None, Some("first song")),
+    file("PIONEER/USBANLZ/P001/0001/ANLZ0000.DAT", Some("old grid"), Some("new grid")),
+    file(RECEIPT, Some("{old}"), Some("{new}")),
+    file(CATALOG, Some("old catalog"), Some("new catalog")),
+    file("PIONEER/rekordbox/exportExt.pdb", Some("old extras"), Some("new extras, more")),
+    file(DATABASE, Some("old database"), Some("new database")),
+    file("PIONEER/rekordbox/exportLibrary.db-wal", Some("old log"), None),
+];
+
+/// Few enough for two pulls, one after the other, at every combination of moves.
+const FEW: &[File] = &[
+    file("Contents/A/A song with a new recording.mp3", Some("first recording"), Some("second recording, longer")),
     file("Contents/B/A new song.mp3", None, Some("new song")),
     file("Contents/B/No longer wanted.mp3", Some("old song"), None),
+    MOVED,
+    file(CATALOG, Some("old catalog"), Some("new catalog")),
+    file(DATABASE, Some("old database"), Some("new database")),
+    file("PIONEER/rekordbox/exportLibrary.db-wal", Some("old log"), None),
+];
+
+/// Empty files that could be mistaken for a leftover.
+const EMPTY: &[File] = &[
     file("Contents/C/Was empty before.mp3", Some(""), Some("whole at last")),
     file("Contents/C/Was empty and goes.mp3", Some(""), None),
     file("Contents/C/Becomes an empty file.txt", Some("words"), Some("")),
     file("Contents/C/New and empty.txt", None, Some("")),
-    File { path: "Contents/D/A song that moves.mp3", old: None, new: Some("moving"), from: Some("Contents/Z/A song that moves.mp3") },
-    file("Contents/E/A new album/Its first song.mp3", None, Some("first song")),
-    file("PIONEER/USBANLZ/P001/0001/ANLZ0000.DAT", Some("old grid"), Some("new grid")),
-    file(RECEIPT, Some("{old}"), Some("{new}")),
-    file("PIONEER/rekordbox/export.pdb", Some("old catalog"), Some("new catalog")),
-    file("PIONEER/rekordbox/exportLibrary.db", Some("old database"), Some("new database")),
-    file("PIONEER/rekordbox/exportLibrary.db-wal", Some("old log"), None),
+    file(CATALOG, Some("old catalog"), Some("new catalog")),
+    file(DATABASE, Some("old database"), Some("new database")),
+    file("PIONEER/rekordbox/exportLibrary.db-wal", Some(""), None),
+    file("PIONEER/rekordbox/exportLibrary.db-shm", Some("old index"), Some("")),
 ];
 
-type Library = BTreeMap<PathBuf, String>;
+/// The first save on an empty stick.
+const FIRST: &[File] = &[
+    file("Contents/B/A new song.mp3", None, Some("new song")),
+    file("Contents/B/Another new song.mp3", None, Some("another new song")),
+    file(CATALOG, None, Some("new catalog")),
+    file(DATABASE, None, Some("new database")),
+];
 
-fn previous() -> Library {
-    let mut library: Library = FILES.iter().filter_map(|f| Some((f.path.into(), f.old?.to_owned()))).collect();
-    library.extend(FILES.iter().filter_map(|f| Some((f.from?.into(), f.new?.to_owned()))));
+type Files = BTreeMap<PathBuf, String>;
+
+fn previous(files: &[File]) -> Files {
+    let mut library: Files = files.iter().filter_map(|f| Some((f.path.into(), f.old?.to_owned()))).collect();
+    library.extend(files.iter().filter_map(|f| Some((f.from?.into(), f.new?.to_owned()))));
     library.insert("Contents/A/Not touched.mp3".into(), "not touched".into());
     library
 }
 
-fn new() -> Library {
-    let mut library: Library = FILES.iter().filter_map(|f| Some((f.path.into(), f.new?.to_owned()))).collect();
+fn new(files: &[File]) -> Files {
+    let mut library: Files = files.iter().filter_map(|f| Some((f.path.into(), f.new?.to_owned()))).collect();
     library.insert("Contents/A/Not touched.mp3".into(), "not touched".into());
     library
 }
 
-fn put(root: &Path, path: &Path, text: &str) {
+fn put(root: &Path, path: impl AsRef<Path>, text: &str) {
     let path = root.join(path);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
 }
 
-fn tree(at: &Path) -> Library {
-    fn walk(root: &Path, at: &Path, into: &mut Library) {
-        for entry in std::fs::read_dir(at).unwrap() {
+const HOUR: Duration = Duration::from_secs(3600);
+
+fn dated(file: &Path, when: SystemTime) {
+    fs::File::options().write(true).open(file).unwrap().set_modified(when).unwrap();
+}
+
+fn tree(at: &Path) -> Files {
+    fn walk(root: &Path, at: &Path, into: &mut Files) {
+        for entry in fs::read_dir(at).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() { walk(root, &path, into); }
-            else { into.insert(path.strip_prefix(root).unwrap().to_owned(), std::fs::read_to_string(&path).unwrap()); }
+            else { into.insert(path.strip_prefix(root).unwrap().to_owned(), fs::read_to_string(&path).unwrap()); }
         }
     }
-    let mut into = Library::new();
+    let mut into = Files::new();
     walk(at, at, &mut into);
     into
 }
 
-/// What a player sees. An empty file under a short name belongs to no library, and holds nothing.
-fn library(root: &Path) -> Library {
-    let ours = |path: &Path| path.starts_with(JOURNAL) || path == Path::new(".rbxport-write.lock");
-    let nothing = |path: &Path, text: &str| text.is_empty() && path.to_string_lossy().contains("~1");
-    tree(root).into_iter().filter(|(path, text)| !ours(path) && !nothing(path, text)).collect()
+/// The short names that FAT can keep beside a long one. It takes the first that is free.
+fn short_names(path: &Path) -> Vec<PathBuf> {
+    let letters = |text: &str, most: usize| text.chars().filter(|c| !" .".contains(*c)).flat_map(char::to_uppercase).take(most).collect::<String>();
+    let name = path.file_name().unwrap().to_string_lossy();
+    let (base, kind) = name.rsplit_once('.').unwrap();
+    let fits = letters(base, 9) == base.to_uppercase() && base.len() <= 8 && kind.len() <= 3;
+    if fits || base.contains('~') { return vec![path.to_owned()]; } // `export.pdb` is `EXPORT.PDB` there, which answers to both.
+    (1..5).map(|number| path.with_file_name(format!("{}~{number}.{}", letters(base, 6), letters(kind, 3)))).collect()
 }
 
-/// The journal of a real publication, taken at the last moment before it starts.
-fn journal() -> (Library, Vec<PublicationEntry>, Moves) {
-    let root = tempfile::tempdir().unwrap();
-    for (path, text) in previous() { put(root.path(), &path, &text); }
-    let publication = Publication::new(root.path(), JOURNAL).unwrap();
-    for f in FILES {
-        if let Some(from) = f.from { publication.stage_move(from.as_ref(), f.path.as_ref()).unwrap(); }
-        else if let Some(text) = f.new { put(publication.stage(), f.path.as_ref(), text); }
-    }
-    let paths: Vec<PathBuf> = FILES.iter().map(|f| f.path.into()).collect();
-    let mut found = None;
-    let stopped = publication.commit_retained_with_absent_checked(&paths, &BTreeSet::new(), || {
-        found = Some(tree(publication.stage()));
-        Err(io::Error::other("stop here"))
-    });
-    assert_eq!(stopped.unwrap_err().to_string(), "stop here");
-    let found = found.unwrap();
-    let entries = serde_json::from_str(&found[Path::new("publication.json")]).unwrap();
-    let moves = serde_json::from_str(&found[Path::new(".moves.json")]).unwrap();
-    (found, entries, moves)
-}
-
-struct Stick { dir: tempfile::TempDir, entries: Vec<PublicationEntry>, moves: Moves }
-
-impl Stick {
-    /// The previous library beside a journal of which nothing has happened yet.
-    fn new((found, entries, moves): &(Library, Vec<PublicationEntry>, Moves)) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        for (path, text) in previous() { put(dir.path(), &path, &text); }
-        for (path, text) in found { put(&dir.path().join(JOURNAL), path, text); }
-        let entries = entries.iter().map(|e| PublicationEntry { path: e.path.clone(), ..*e }).collect();
-        Self { dir, entries, moves: moves.clone() }
-    }
-    fn root(&self) -> &Path { self.dir.path() }
-    fn journal(&self) -> PathBuf { self.root().join(JOURNAL) }
-    fn kept(&self, folder: &str, path: &Path) -> PathBuf { self.journal().join(folder).join(path) }
-
-    /// What a verified publication leaves behind just before its journal is retired, with `left` as the published receipt.
-    fn sealed(&self, receipt: &str, left: Option<&str>) {
-        self.forward().iter().for_each(step);
-        put(&self.kept(".sealed", Path::new("")), RECEIPT.as_ref(), receipt);
-        match left { Some(text) => put(self.root(), RECEIPT.as_ref(), text), None => std::fs::remove_file(self.root().join(RECEIPT)).unwrap() }
-    }
-
-    /// The moves of a whole publication, in their order.
-    fn forward(&self) -> Vec<(PathBuf, PathBuf)> {
-        let mut all = Vec::new();
-        for entry in &self.entries {
-            let target = self.root().join(&entry.path);
-            if let Some(from) = self.moves.get(&entry.path) { all.push((self.root().join(from), target)); continue; }
-            if entry.had_target == Some(true) { all.push((target.clone(), self.kept(".previous", &entry.path))); }
-            if entry.present { all.push((self.journal().join(&entry.path), target)); }
-        }
-        all
-    }
-
-    /// The next move of a rollback, as things are now.
-    fn next_back(&self) -> Option<(PathBuf, PathBuf)> {
-        for (to, from) in &self.moves {
-            if self.root().join(to).exists() { return Some((self.root().join(to), self.root().join(from))); }
-        }
-        self.entries.iter().rev().filter(|entry| !self.moves.contains_key(&entry.path)).find_map(|entry| {
-            let (target, previous, rejected) =
-                (self.root().join(&entry.path), self.kept(".previous", &entry.path), self.kept(".rejected", &entry.path));
-            let created = entry.had_target == Some(false) && entry.present && !self.journal().join(&entry.path).exists();
-            if target.exists() && !rejected.exists() && (previous.exists() || created) { return Some((target, rejected)); }
-            previous.exists().then_some((previous, target))
-        })
-    }
-
-    /// Recovers as the next start does, twice, and says which library is left.
-    fn recover(&self) -> Library {
-        Publication::recover(self.root(), JOURNAL).unwrap();
-        Publication::recover(self.root(), JOURNAL).unwrap();
-        if self.journal().exists() { Publication::finalize_pending(self.root(), JOURNAL).unwrap(); }
-        assert!(!self.journal().exists());
-        library(self.root())
-    }
-}
-
-fn step((from, to): &(PathBuf, PathBuf)) {
-    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-    std::fs::rename(from, to).unwrap();
+/// What is left of a file once its long name is gone.
+fn half_name(path: &Path) -> PathBuf {
+    let names = short_names(path);
+    if names[0] == path { names[0].clone() } else { names.into_iter().find(|name| !name.exists()).unwrap() }
 }
 
 /// What the stick holds after a pull inside a move, once the system has checked it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Cut { OldNameEmptied, NewNameEmptied, HalfTheOldNameGone, HalfGoneAndEmptied, NotChecked }
-const CHECKED: [Cut; 4] = [Cut::OldNameEmptied, Cut::NewNameEmptied, Cut::HalfTheOldNameGone, Cut::HalfGoneAndEmptied];
+enum Cut {
+    BeforeIt, OldNameEmptied, NewNameEmptied, HalfTheOldNameGone, HalfGoneAndEmptied,
+    /// Only a Mac may write the two names in this order.
+    NoName, HalfAName,
+    /// No check has run.
+    TwoNames,
+}
+const IPAD: [Cut; 5] = [Cut::BeforeIt, Cut::OldNameEmptied, Cut::NewNameEmptied, Cut::HalfTheOldNameGone, Cut::HalfGoneAndEmptied];
+const MAC: [Cut; 2] = [Cut::NoName, Cut::HalfAName];
 
-fn short_name(path: &Path) -> PathBuf {
-    let extension: String = path.extension().unwrap().to_string_lossy().to_uppercase().chars().take(3).collect();
-    path.with_file_name(format!("SHORTN~1.{extension}"))
+type Pull = Option<(usize, Cut)>;
+thread_local! { static PULL: Cell<Pull> = const { Cell::new(None) }; }
+
+/// Every move and removal asks here first. Pulls the stick out if it is the chosen one.
+pub(in crate::durable) fn ask(from: &Path, to: Option<&Path>) -> io::Result<()> {
+    let Some((moves, how)) = PULL.take() else { return Ok(()) };
+    if moves > 0 { PULL.set(Some((moves - 1, how))); return Ok(()); }
+    let half = half_name(from);
+    let Some(to) = to else {
+        if how != Cut::BeforeIt { fs::rename(from, half).unwrap(); }
+        return Err(io::Error::other("pulled out"));
+    };
+    fs::create_dir_all(to.parent().unwrap()).unwrap();
+    if how == Cut::TwoNames { fs::hard_link(from, to).unwrap(); }
+    else if how != Cut::BeforeIt {
+        fs::copy(from, to).unwrap();
+        dated(to, fs::metadata(from).unwrap().modified().unwrap());
+    }
+    match how {
+        Cut::BeforeIt | Cut::TwoNames => {}
+        Cut::OldNameEmptied => fs::write(from, "").unwrap(),
+        Cut::NewNameEmptied => fs::write(to, "").unwrap(),
+        Cut::HalfTheOldNameGone => { fs::write(to, "").unwrap(); fs::rename(from, half).unwrap(); }
+        Cut::HalfGoneAndEmptied => { fs::remove_file(from).unwrap(); fs::write(half, "").unwrap(); }
+        Cut::NoName => { fs::remove_file(from).unwrap(); fs::remove_file(to).unwrap(); }
+        Cut::HalfAName => { fs::remove_file(to).unwrap(); fs::rename(from, half).unwrap(); }
+    }
+    Err(io::Error::other("pulled out"))
 }
 
-fn cut((from, to): &(PathBuf, PathBuf), how: Cut) {
-    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-    std::fs::copy(from, to).unwrap();
-    let short = short_name(from);
-    match how {
-        Cut::OldNameEmptied => std::fs::write(from, "").unwrap(),
-        Cut::NewNameEmptied => std::fs::write(to, "").unwrap(),
-        Cut::HalfTheOldNameGone => { std::fs::write(to, "").unwrap(); std::fs::rename(from, short).unwrap(); }
-        Cut::HalfGoneAndEmptied => { std::fs::remove_file(from).unwrap(); std::fs::write(short, "").unwrap(); }
-        Cut::NotChecked => {}
+/// Runs `work` and says whether the stick was pulled out before it was done.
+fn pulled(pull: Pull, work: impl FnOnce() -> io::Result<()>) -> bool {
+    PULL.set(pull);
+    let result = work();
+    let pulled = PULL.take().is_none() && pull.is_some();
+    if !pulled { result.unwrap(); }
+    pulled
+}
+
+struct Stick { dir: tempfile::TempDir, files: &'static [File] }
+
+impl Stick {
+    fn new(files: &'static [File]) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, text) in previous(files) {
+            put(dir.path(), &path, &text);
+            dated(&dir.path().join(path), SystemTime::now() - 2000 * HOUR);
+        }
+        Self { dir, files }
+    }
+    fn root(&self) -> &Path { self.dir.path() }
+    fn journal(&self) -> PathBuf { self.root().join(JOURNAL) }
+
+    /// Publishes the new library. Nobody has checked it then, so everything can still be taken back.
+    fn publish(&self, pull: Pull) -> bool {
+        let publication = Publication::new(self.root(), JOURNAL).unwrap();
+        for f in self.files {
+            if let Some(from) = f.from { publication.stage_move(from.as_ref(), f.path.as_ref()).unwrap(); }
+            else if let Some(text) = f.new { put(publication.stage(), f.path, text); }
+        }
+        let paths: Vec<PathBuf> = self.files.iter().map(|f| f.path.into()).collect();
+        pulled(pull, || publication.commit_retained(&paths))
+    }
+
+    /// A stick that was pulled out while the new library was published.
+    fn pulled_at(files: &'static [File], at: usize, how: Cut) -> Option<Self> {
+        let stick = Self::new(files);
+        stick.publish(Some((at, how))).then_some(stick)
+    }
+
+    /// The app has checked everything and written the last lines of its receipt. `left` is what the stick has of it.
+    fn seal(&self, receipt: &str, left: Option<&str>) {
+        put(&self.journal().join(".sealed"), RECEIPT, receipt);
+        match left { Some(text) => put(self.root(), RECEIPT, text), None => fs::remove_file(self.root().join(RECEIPT)).unwrap() }
+    }
+
+    /// Takes the publication back, as this version of the app does or as an older one does.
+    fn take_back(&self, older: bool, pull: Pull) -> bool {
+        put(&self.journal(), ".rollback", "1");
+        pulled(pull, || if older { Publication::rollback_at(self.root(), &self.journal()) } else { go_back(self.root(), &self.journal()) })
+    }
+
+    /// What the app does with a stick that comes back, around the files of another program if there are any.
+    fn repair(&self) -> io::Result<()> {
+        match Publication::recover(self.root(), JOURNAL) {
+            Err(error) if super::super::is_device_changed(&error) => Publication::set_aside(self.root(), JOURNAL, &self.root().join("kept")).map(drop),
+            other => other,
+        }
+    }
+
+    /// Repairs it until the next save can start: at once, or after one message.
+    fn comes_back(&self) -> (Files, Option<String>) {
+        let said = self.repair().err().map(|error| error.to_string());
+        self.repair().unwrap_or_else(|error| panic!("stuck: {said:?}, then {error}"));
+        if self.journal().exists() { Publication::finalize_pending(self.root(), JOURNAL).unwrap(); }
+        assert!(!self.journal().exists(), "{said:?}");
+        (self.library(), said)
+    }
+
+    /// What a player sees. An empty file under a short name belongs to no library, and holds nothing.
+    fn library(&self) -> Files {
+        let ours = |path: &Path| path.starts_with(JOURNAL) || path.starts_with("kept") || path == Path::new(".rbxport-write.lock")
+            || path.to_string_lossy().contains("rbxport/recovered-");
+        let nothing = |path: &Path, text: &str| text.is_empty() && path.to_string_lossy().contains('~');
+        tree(self.root()).into_iter().filter(|(path, text)| !ours(path) && !nothing(path, text)).collect()
+    }
+
+    /// Works out from the contents of all files which library has to be left, and what has to be said.
+    fn best(&self) -> (Files, Option<String>) {
+        let all = tree(self.root());
+        let holds = |place: PathBuf, text: &str| short_names(&place).iter().chain([&place]).any(|path| all.get(path).is_some_and(|found| found == text));
+        let kept = |folder: &str, f: &File| Path::new(JOURNAL).join(folder).join(f.path);
+        let has: Vec<(bool, bool)> = self.files.iter().map(|f| {
+            let waits = |text: &str| f.from.map_or_else(|| holds(kept("", f), text) || holds(kept(".rejected", f), text), |from| holds(from.into(), text));
+            // If nothing changed at all, only the date tells them apart.
+            let is_old = |path: &Path| fs::metadata(self.root().join(path)).unwrap().modified().unwrap() < SystemTime::now() - 1500 * HOUR;
+            let in_place = |text: &str, old: bool| short_names(f.path.as_ref()).iter().chain([&f.path.into()]).any(|path| {
+                all.get(path).is_some_and(|found| found == text) && (f.old != f.new || old == is_old(path))
+            });
+            let new = f.new.is_some_and(|text| waits(text) || in_place(text, false));
+            let old = f.old.is_some_and(|text| holds(kept(".previous", f), text) || in_place(text, true));
+            (new, old)
+        }).collect();
+        let companion = |f: &File| sqlite_companion_of(f.path.as_ref()).is_some();
+        let files = || self.files.iter().zip(&has).filter(|(f, _)| !companion(f));
+        let lost = |new: bool| -> Vec<&File> {
+            files().filter(|(f, has)| if new || f.from.is_some() { f.new.is_some() && !has.0 } else { f.old.is_some() && !has.1 }).map(|(f, _)| f).collect()
+        };
+        let has_catalogs = |new: bool| !lost(new).iter().any(|f| catalog(f.path.as_ref()));
+        let first = self.files.iter().filter(|f| catalog(f.path.as_ref())).all(|f| f.old.is_none());
+        let why = all.get(&Path::new(JOURNAL).join(".rollback"));
+        let forward = if why.is_some() { !has_catalogs(false) }
+            else { lost(true).is_empty() || (!lost(false).is_empty() || first) && (has_catalogs(true) || !has_catalogs(false)) };
+
+        // The library, with the other version of what is lost.
+        let ends = |f: &File, has: &(bool, bool), both: bool| -> Option<&'static str> {
+            let (new, old) = (f.new.filter(|_| has.0), f.old.filter(|_| has.1));
+            if f.from.is_some() { return new.filter(|_| both || forward); }
+            if forward { new.or(old.filter(|_| both || f.new.is_some())) } else { old.or(new.filter(|_| both || f.old.is_some())) }
+        };
+        let both = files().filter(|(f, _)| lists_songs(f.path.as_ref())).any(|(f, has)| {
+            ends(f, has, false).is_some_and(|text| Some(text) != if forward { f.new } else { f.old })
+        });
+        let mut library = Files::from([("Contents/A/Not touched.mp3".into(), "not touched".to_owned())]);
+        for (f, has) in files() {
+            if let Some(text) = ends(f, has, both) { library.insert(f.path.into(), text.to_owned()); }
+            if let (true, true, Some(from), Some(text)) = (both || !forward, has.0, f.from, f.new) { library.insert(from.into(), text.to_owned()); }
+        }
+        for (f, has) in self.files.iter().zip(&has).filter(|(f, _)| companion(f)) {
+            let database = self.files.iter().find(|other| Some(other.path.into()) == sqlite_companion_of(f.path.as_ref())).unwrap();
+            if has.1 && library.get(Path::new(database.path)).map(String::as_str) == database.old { library.insert(f.path.into(), f.old.unwrap().to_owned()); }
+        }
+        let missing: Vec<&str> = self.sorted(&lost(forward));
+        let said = match missing.as_slice() {
+            [] if forward && why.is_some() => Some("so the new one stays".to_owned()),
+            [] if forward || why.is_some_and(|why| why == "1") => None,
+            [] => Some("so the previous library was put back".to_owned()),
+            [first] => Some(format!("lost {first}, so the library on this device is not complete")),
+            [first, more @ ..] => Some(format!("lost {first} and {} more, so the library on this device is not complete", more.len())),
+        };
+        (library, said)
+    }
+
+    /// In the order of the journal.
+    fn sorted(&self, files: &[&File]) -> Vec<&'static str> {
+        let record = fs::read(self.journal().join("publication.json")).unwrap();
+        let entries: Vec<PublicationEntry> = serde_json::from_slice(&record).unwrap();
+        let mut paths: Vec<&str> = files.iter().map(|f| f.path).collect();
+        paths.sort_by_key(|path| entries.iter().position(|entry| entry.path == Path::new(path)));
+        paths
+    }
+
+    fn check(&self, what: &str) {
+        let (library, expected) = self.best();
+        let (mut left, said) = self.comes_back();
+        // Half a song is better than none, but does not count. Half a catalog would stop the next save.
+        let half = |text: &str| text.len() == 2 || text.starts_with('?');
+        left.retain(|path, text| !half(text) || (catalog(path) && !path.to_string_lossy().contains('~')));
+        assert_eq!(left, library, "{what}; {said:?}");
+        match (&expected, &said) {
+            (None, None) => {}
+            (Some(expected), Some(said)) => assert!(said.contains(expected) && said.contains("Save to this device again."), "{what}: {said:?}, not {expected:?}"),
+            _ => panic!("{what}: {said:?}, not {expected:?}"),
+        }
     }
 }
 
+/// How many moves a whole publication takes.
+fn moves(files: &'static [File]) -> usize { (0..999).find(|at| Stick::pulled_at(files, *at, Cut::BeforeIt).is_none()).unwrap() }
+
 #[test]
 fn the_stick_plays_at_almost_every_moment() {
-    let (_, entries, moves) = journal();
+    let stick = Stick::pulled_at(FILES, 0, Cut::BeforeIt).unwrap();
+    let entries: Vec<PublicationEntry> = serde_json::from_slice(&fs::read(stick.journal().join("publication.json")).unwrap()).unwrap();
+    let moves = Publication::moves(&stick.journal()).unwrap();
     let turns: Vec<Turn> = entries.iter().map(|entry| turn(entry, &moves)).collect();
     assert!(turns.is_sorted(), "{turns:?}");
     let at = |path: &str| entries.iter().position(|e| e.path == Path::new(path)).unwrap();
-    let catalogs = [at("PIONEER/rekordbox/export.pdb"), at("PIONEER/rekordbox/exportLibrary.db")];
-    assert!(at("Contents/B/A new song.mp3") < catalogs[0], "nothing may list a song that is not there yet");
+    let catalogs = [at(CATALOG), at(DATABASE)];
+    assert!(at("Contents/E/A new album/Its first song.mp3") < catalogs[0], "nothing may list a song that is not there yet");
     assert!(at("Contents/B/No longer wanted.mp3") > catalogs[1], "the previous library still plays it");
     assert!(at("PIONEER/rekordbox/exportLibrary.db-wal") < catalogs[1], "an old log must not meet the new database");
     let taken_off = |path: &str| turn(&PublicationEntry { path: path.into(), present: false, had_target: Some(true), exact: true }, &moves);
-    assert_eq!(taken_off("PIONEER/rekordbox/exportLibrary.db"), Turn::Catalog);
+    assert_eq!(taken_off(DATABASE), Turn::Catalog);
     assert_eq!(taken_off(".PIONEER/rekordbox/export.pdb"), Turn::Catalog, "some sticks hide the folder");
     assert_eq!(taken_off("Contents/rekordbox/rekordbox/Song.mp3"), Turn::Removed, "an album can have any name");
 }
 
 #[test]
 fn a_pull_inside_any_move_ends_in_the_new_library() {
-    let real = journal();
-    for at in 0..Stick::new(&real).forward().len() {
-        for how in CHECKED {
-            let stick = Stick::new(&real);
-            let all = stick.forward();
-            all[..at].iter().for_each(step);
-            cut(&all[at], how);
-            assert_eq!(stick.recover(), new(), "{how:?} while moving {:?}", all[at]);
+    for files in [FILES, EMPTY, FIRST] {
+        for at in 0..moves(files) {
+            for how in IPAD {
+                let stick = Stick::pulled_at(files, at, how).unwrap();
+                assert_eq!(stick.comes_back(), (new(files), None), "{how:?} at move {at}");
+            }
         }
-    }
-}
-
-/// Pulls inside every move of the way back from the state that `stopped` makes.
-fn pull_on_the_way_back(stopped: impl Fn() -> Stick) {
-    for undone in 0.. {
-        let mut last = true;
-        for how in CHECKED {
-            let stick = stopped();
-            put(&stick.journal(), ".rollback".as_ref(), "1");
-            for _ in 0..undone { if let Some(next) = stick.next_back() { step(&next); } }
-            let Some(next) = stick.next_back() else { assert_eq!(stick.recover(), previous()); continue };
-            last = false;
-            cut(&next, how);
-            assert_eq!(stick.recover(), previous(), "{how:?} while moving {next:?} back");
-        }
-        if last { break; }
     }
 }
 
 #[test]
 fn a_pull_on_the_way_back_ends_in_the_previous_library() {
-    let real = journal();
-    for done in 0..=Stick::new(&real).forward().len() {
-        pull_on_the_way_back(|| {
-            let stick = Stick::new(&real);
-            stick.forward()[..done].iter().for_each(step);
-            stick
-        });
+    for files in [FILES, EMPTY, FIRST] {
+        for done in 0..=moves(files) {
+            for older in [false, true] {
+                for at in 0.. {
+                    let stick = Stick::new(files);
+                    stick.publish(Some((done, Cut::BeforeIt)));
+                    let how = IPAD[(done + at) % IPAD.len()];
+                    let back = !stick.take_back(older, Some((at, how)));
+                    if !back { assert_eq!(stick.comes_back(), (previous(files), None), "{how:?} at move {at} back from {done}, older {older}"); }
+                    if back { assert_eq!(stick.library(), previous(files), "back from {done}, older {older}"); break; }
+                }
+            }
+        }
+    }
+}
+
+/// The repair takes its time, too, and nobody knows that it runs.
+#[test]
+fn a_second_pull_inside_the_repair_changes_nothing() {
+    for back in [false, true] {
+        for at in 0..moves(FEW) {
+            for how in IPAD {
+                for again in 0.. {
+                    let stick = Stick::new(FEW);
+                    if back { stick.publish(None); stick.take_back(false, Some((at, how))); } else { stick.publish(Some((at, how))); }
+                    let then = IPAD[(at + again) % IPAD.len()];
+                    if !pulled(Some((again, then)), || stick.repair()) { break; }
+                    let expected = if back { previous(FEW) } else { new(FEW) };
+                    assert_eq!(stick.comes_back(), (expected, None), "{how:?} at {at}, then {then:?} at {again}, back {back}");
+                }
+            }
+        }
     }
 }
 
 #[test]
 fn a_verified_publication_can_still_be_taken_back() {
-    let real = journal();
     for receipt in ["{new, sealed}", "{NEW}"] {
         for left in [Some(receipt), Some("{new}"), Some(""), None] {
-            pull_on_the_way_back(|| { let stick = Stick::new(&real); stick.sealed(receipt, left); stick });
+            for older in [false, true] {
+                if older && left.is_none_or(str::is_empty) { continue; } // It gives up on those.
+                for at in 0.. {
+                    let stick = Stick::new(FILES);
+                    stick.publish(None);
+                    stick.seal(receipt, left);
+                    let back = !stick.take_back(older, Some((at, IPAD[at % IPAD.len()])));
+                    if back { assert_eq!(stick.library(), previous(FILES)); break; }
+                    assert_eq!(stick.comes_back(), (previous(FILES), None), "{receipt} left as {left:?}, move {at}, older {older}");
+                }
+            }
         }
     }
 }
 
-/// A publication that gave up in the middle of a move is rolled back, not replayed.
+/// A Mac collects the changes to a folder and may write them in any order, so a file can lose its old name first.
 #[test]
-fn a_half_done_move_can_also_be_rolled_back() {
-    let real = journal();
-    for at in 0..Stick::new(&real).forward().len() {
-        for how in [Cut::OldNameEmptied, Cut::NewNameEmptied] {
-            let stick = Stick::new(&real);
-            let all = stick.forward();
-            all[..at].iter().for_each(step);
-            cut(&all[at], how);
-            put(&stick.journal(), ".rollback".as_ref(), "1");
-            assert_eq!(stick.recover(), previous(), "{how:?} while moving {:?}", all[at]);
+fn a_file_without_any_name_does_not_block_the_stick() {
+    for files in [FILES, FIRST] {
+        for at in 0..moves(files) {
+            for how in MAC {
+                Stick::pulled_at(files, at, how).unwrap().check(&format!("{how:?} at move {at}"));
+                let stick = Stick::new(files);
+                stick.publish(None);
+                if stick.take_back(false, Some((at, how))) { stick.check(&format!("{how:?} at move {at} back")); }
+            }
         }
     }
+}
+
+/// What a pull and the disk check can do to a file whose data the stick only said it had written.
+#[derive(Clone, Copy, Debug)]
+enum Damage { Emptied, CutShort, Gone, /** Only noticed in a catalog. */ Garbled }
+const DAMAGES: [Damage; 4] = [Damage::Emptied, Damage::CutShort, Damage::Gone, Damage::Garbled];
+
+/// Nobody writes the file, so its date stays.
+fn damage(path: &Path, how: Damage) {
+    let date = fs::metadata(path).unwrap().modified().unwrap();
+    let text = fs::read_to_string(path).unwrap();
+    match how {
+        Damage::Emptied => fs::write(path, "").unwrap(),
+        Damage::Garbled if path.to_string_lossy().contains("PIONEER/rekordbox/") => fs::write(path, "?".repeat(text.len())).unwrap(),
+        Damage::CutShort | Damage::Garbled => fs::write(path, &text[..text.len().min(2)]).unwrap(),
+        Damage::Gone => return fs::remove_file(path).unwrap(),
+    }
+    dated(path, date);
+}
+
+/// Every file that differs between the two libraries, wherever it is just now.
+fn places(stick: &Stick) -> Vec<PathBuf> {
+    let record = |path: &Path| path.starts_with(JOURNAL) && path.components().count() == 2;
+    let same = |path: &Path| path.ends_with("Not touched.mp3") || path.ends_with("Nothing changed at all.mp3");
+    tree(stick.root()).into_iter().filter(|(path, text)| !record(path) && !same(path) && text.len() > 2).map(|(path, _)| path).collect()
+}
+
+#[test]
+fn a_file_that_is_lost_costs_as_little_as_possible() {
+    for files in [FILES, FIRST] {
+        for done in 0..=moves(files) {
+            let stick = |rollback: bool| {
+                let stick = Stick::new(files);
+                stick.publish(Some((done, Cut::BeforeIt)));
+                if rollback { put(&stick.journal(), ".rollback", "1"); }
+                stick
+            };
+            for (number, place) in places(&stick(false)).into_iter().enumerate() {
+                let how = DAMAGES[(done + number) % 4];
+                for rollback in [false, true] {
+                    let stick = stick(rollback);
+                    damage(&stick.root().join(&place), how);
+                    stick.check(&format!("{place:?}: {how:?} after {done} moves, rollback {rollback}"));
+                }
+            }
+        }
+    }
+}
+
+/// Numbers that look random and are the same every time.
+struct Dice(u64);
+impl Dice {
+    fn roll(&mut self, sides: usize) -> usize {
+        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) as usize % sides
+    }
+}
+
+#[test]
+fn whatever_happens_together_the_next_save_can_start_and_nothing_is_kept_quiet() {
+    let all: Vec<Cut> = IPAD.into_iter().chain(MAC).collect();
+    // SEED and ROUNDS try other stories.
+    let number = |name: &str, default: u64| std::env::var(name).ok().and_then(|text| text.parse().ok()).unwrap_or(default);
+    let mut dice = Dice(number("SEED", 20_261_228));
+    for round in 0..number("ROUNDS", 1500) {
+        let files = [FILES, FEW, FEW, FIRST][dice.roll(4)];
+        let stick = Stick::new(files);
+        let mut story = format!("round {round}, {} files", files.len());
+        let pull = (dice.roll(moves_of(files) + 1), all[dice.roll(all.len())]);
+        stick.publish(Some(pull));
+        if dice.roll(3) == 0 {
+            let back = (dice.roll(moves_of(files)), all[dice.roll(all.len())]);
+            if stick.repair().is_err() || !stick.journal().exists() { continue; }
+            put(&stick.journal(), ".rollback", "1");
+            PULL.set(Some(back));
+            let _ = if dice.roll(2) == 0 { Publication::rollback_at(stick.root(), &stick.journal()) } else { go_back(stick.root(), &stick.journal()) };
+            if PULL.take().is_some() || !stick.journal().exists() { continue; }
+            write!(story, ", back {back:?}").unwrap();
+        }
+        for _ in 0..dice.roll(4) {
+            let places = places(&stick);
+            let (place, how) = (&places[dice.roll(places.len())], DAMAGES[dice.roll(4)]);
+            damage(&stick.root().join(place), how);
+            write!(story, ", {place:?} {how:?}").unwrap();
+        }
+        for _ in 0..dice.roll(3) {
+            let (again, before) = ((dice.roll(12), all[dice.roll(all.len())]), stick.best());
+            PULL.set(Some(again));
+            let _ = stick.repair();
+            if PULL.take().is_some() || !stick.journal().exists() { break; }
+            write!(story, ", again {again:?}").unwrap();
+            if IPAD.contains(&again.1) { assert_eq!(stick.best().0, before.0, "{pull:?} {story}"); }
+        }
+        if stick.journal().exists() { stick.check(&format!("{pull:?} {story}")); }
+    }
+}
+
+/// Counted once.
+fn moves_of(files: &'static [File]) -> usize {
+    thread_local! { static KNOWN: Cell<[usize; 3]> = const { Cell::new([0; 3]) }; }
+    let at = [FILES.len(), FEW.len(), FIRST.len()].iter().position(|len| *len == files.len()).unwrap();
+    let mut known = KNOWN.get();
+    if known[at] == 0 { known[at] = moves(files); KNOWN.set(known); }
+    known[at]
 }
 
 #[test]
 fn two_whole_names_are_left_alone_until_the_system_has_checked_the_stick() {
-    let real = journal();
     for back in [false, true] {
-        for at in 0..Stick::new(&real).forward().len() {
-            let stick = Stick::new(&real);
-            put(stick.root(), ".rbxport-write.lock".as_ref(), "");
-            let mut next = stick.forward()[at].clone();
-            stick.forward()[..if back { FILES.len() } else { at }].iter().for_each(step);
-            if back {
-                put(&stick.journal(), ".rollback".as_ref(), "1");
-                for _ in 0..at { if let Some(next) = stick.next_back() { step(&next); } }
-                let Some(found) = stick.next_back() else { break };
-                next = found;
-            }
-            if std::fs::read(&next.0).unwrap().is_empty() { continue; } // Holds no data to lose.
-            cut(&next, Cut::NotChecked);
+        for at in 0..moves(FILES) {
+            let stick = Stick::new(FILES);
+            if back { stick.publish(None); stick.take_back(false, Some((at, Cut::TwoNames))); } else { stick.publish(Some((at, Cut::TwoNames))); }
             let before = tree(stick.root());
-            let error = Publication::recover(stick.root(), JOURNAL).unwrap_err().to_string();
-            assert!(error.contains("two names"), "{error} while moving {next:?}");
+            let Err(error) = stick.repair() else { // It holds no data that could be lost.
+                assert_eq!(stick.comes_back(), (if back { previous(FILES) } else { new(FILES) }, None), "move {at}, back {back}");
+                continue;
+            };
+            assert!(error.to_string().contains("two names"), "{error} at move {at}");
             assert_eq!(tree(stick.root()), before);
         }
     }
 }
 
+/// How another program leaves a file, with a clock that may be ahead or behind.
+fn written(stick: &Stick, path: &str, text: &str, late: bool) {
+    put(stick.root(), path, text);
+    dated(&stick.root().join(path), if late { SystemTime::now() + HOUR } else { SystemTime::now() - 1000 * HOUR });
+}
+
+/// The first song that a catalog of the new or the previous library lists and that is not there. If catalogs of `both`
+/// stay, a song has only one version for the two.
+fn missing(stick: &Stick, new: bool, both: bool) -> Option<&'static str> {
+    let left = stick.library();
+    stick.files.iter().filter(|f| f.path.starts_with("Contents") || f.path.starts_with("PIONEER/USBANLZ")).find_map(|f| {
+        let (path, text) = match f.from { Some(from) if !new => (from, f.new?), _ => (f.path, if new { f.new? } else { f.old? }) };
+        let found = left.get(Path::new(path)).map(String::as_str);
+        (found != Some(text) && !(both && found.is_some() && (found == f.new || found == f.old))).then_some(path)
+    })
+}
+
+/// Before the stick comes back somebody plays from it, or opens it on another computer.
 #[test]
-fn a_song_that_is_lost_brings_the_previous_library_back() {
-    let real = journal();
-    for f in FILES.iter().filter(|f| f.new.is_some_and(|text| !text.is_empty()) && f.from.is_none()) {
-        for empty in [true, false] {
-            let stick = Stick::new(&real);
-            stick.forward().iter().for_each(step);
-            let target = stick.root().join(f.path);
-            if empty { std::fs::write(&target, "").unwrap(); } else { std::fs::remove_file(&target).unwrap(); }
-            let error = Publication::recover(stick.root(), JOURNAL).unwrap_err().to_string();
-            assert!(error.contains(f.path) && error.contains("Save to this device again"), "{error}");
-            assert_eq!(library(stick.root()), previous());
-            assert!(!stick.journal().exists(), "the next save must be able to start");
+fn what_another_program_has_written_stays_with_every_song_it_lists() {
+    let hot = [&[CATALOG][..], &[DATABASE], &[CATALOG, DATABASE], &[CATALOG, "PIONEER/rekordbox/exportExt.pdb"]];
+    let stories = [FEW, FIRST].into_iter().flat_map(|files| (0..=moves(files)).flat_map(move |at| [false, true].map(|back| (files, at, back))));
+    for (files, at, back) in stories {
+        for (number, theirs) in hot.iter().enumerate() {
+            for (late, on_a_mac) in [(false, false), (true, false), (false, true), (true, true)] {
+                for again in 0.. {
+                    let stick = Stick::new(files);
+                    let how = if on_a_mac { MAC[(at + number) % MAC.len()] } else { IPAD[(at + number) % IPAD.len()] };
+                    if back { stick.publish(None); stick.take_back(false, Some((at, how))); } else { stick.publish(Some((at, how))); }
+                    if !stick.journal().exists() { break; }
+                    // A player only writes to a catalog that it finds, and that one is of the previous library or of the new one.
+                    let found: Vec<(&str, bool, String)> = theirs.iter().filter_map(|path| {
+                        let text = fs::read_to_string(stick.root().join(path)).ok().filter(|text| !text.is_empty())?;
+                        Some((*path, text.starts_with("new"), text + " and what was played"))
+                    }).collect();
+                    if found.is_empty() { break; }
+                    for (path, _, text) in &found { written(&stick, path, text, late); }
+                    let what = format!("{how:?} at move {at}, back {back}, {found:?}, late {late}, again at {again}");
+                    let done = !pulled(Some((again, IPAD[(again + number) % IPAD.len()])), || stick.repair().or(Ok(())));
+                    let (left, said) = stick.comes_back();
+                    for (path, _, text) in &found { assert_eq!(left.get(Path::new(path)), Some(text), "{what}"); }
+                    let (some_new, some_old) = (found.iter().any(|(_, new, _)| *new), found.iter().any(|(_, new, _)| !new));
+                    for new in [true, false].into_iter().filter(|new| if *new { some_new } else { some_old }) {
+                        if !on_a_mac { assert_eq!((missing(&stick, new, some_new && some_old), &said), (None, &None), "{what}"); }
+                        // One message is enough. The second pull may have come after it.
+                        else if let Some(song) = missing(&stick, new, some_new && some_old).filter(|_| again > 0 || done) {
+                            assert!(done || said.is_some(), "{what}: {song} is missing");
+                        }
+                    }
+                    if done { break; }
+                }
+            }
         }
     }
 }
 
-/// A stick can say that data is written before it is.
+/// Another program has written the lists of both libraries. Each has a moved song in another place.
 #[test]
-fn a_file_that_did_not_reach_the_stick_whole_is_not_published() {
-    let real = journal();
-    for f in FILES.iter().filter(|f| f.new.is_some_and(|text| text.len() > 3) && f.from.is_none()) {
-        let its_turn = Stick::new(&real).forward().iter().position(|(from, _)| from.ends_with(Path::new(JOURNAL).join(f.path))).unwrap();
-        for done in 0..=its_turn {
-            for left in [Some(""), Some("cut"), None] {
-                let stick = Stick::new(&real);
-                stick.forward()[..done].iter().for_each(step);
-                let waiting = stick.journal().join(f.path);
-                match left { Some(text) => std::fs::write(waiting, text).unwrap(), None => std::fs::remove_file(waiting).unwrap() }
-                let error = Publication::recover(stick.root(), JOURNAL).unwrap_err().to_string();
-                assert!(error.contains(f.path) && error.contains("Save to this device again"), "{error}");
-                assert_eq!(library(stick.root()), previous(), "{} left as {left:?} after {done} moves", f.path);
-                assert!(!stick.journal().exists(), "the next save must be able to start");
+fn a_moved_song_is_there_for_the_lists_of_both_libraries() {
+    let mut both = 0;
+    for at in 0..moves(FEW) {
+        let stick = Stick::pulled_at(FEW, at, Cut::BeforeIt).unwrap();
+        let text = |path: &str| fs::read_to_string(stick.root().join(path)).unwrap_or_default();
+        if !text(CATALOG).starts_with("new") || !text(DATABASE).starts_with("old") { continue; }
+        for path in [CATALOG, DATABASE] { let text = text(path) + ", again"; written(&stick, path, &text, true); }
+        assert_eq!(stick.comes_back().1, None);
+        assert_eq!((missing(&stick, true, true), missing(&stick, false, true)), (None, None), "move {at}");
+        both += 1;
+    }
+    assert!(both > 0);
+}
+
+/// The other program puts the very same song on the stick.
+#[test]
+fn a_copy_from_another_program_is_not_a_second_name() {
+    for (song, whole) in [("Contents/E/A new album/Its first song.mp3", false), ("Contents/B/No longer wanted.mp3", true)] {
+        let stick = Stick::new(FILES);
+        stick.publish((!whole).then_some((0, Cut::BeforeIt)));
+        let text = FILES.iter().find(|f| f.path == song).and_then(|f| f.new.or(f.old)).unwrap();
+        for (path, text) in [(song, text), (CATALOG, "catalog of another program")] { written(&stick, path, text, true); }
+        let (left, said) = stick.comes_back();
+        assert_eq!(said, None);
+        assert_eq!(left.get(Path::new(song)).map(String::as_str), Some(text));
+        assert_eq!(left[Path::new(CATALOG)], "catalog of another program");
+        assert_eq!(missing(&stick, whole, false), None);
+    }
+}
+
+/// Somebody has deleted everything they could see. The journal is hidden on most computers.
+#[test]
+fn a_stick_that_was_emptied_by_hand_can_be_used_again() {
+    for files in [FILES, FEW, FIRST] {
+        for at in 0..=moves(files) {
+            let stick = Stick::new(files);
+            stick.publish(Some((at, Cut::BeforeIt)));
+            for folder in ["Contents", "PIONEER"] { let _ = fs::remove_dir_all(stick.root().join(folder)); }
+            stick.comes_back();
+        }
+    }
+}
+
+/// Before the stick comes back a player adds a cue to one song and takes one out of another.
+#[test]
+fn an_analysis_file_that_a_player_wrote_again_is_not_a_lost_one() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("ANLZ0000.EXT");
+    let version = Some(Version { bytes: 1000, sum: None, date: 0 });
+    let nowhere = || folder.path().join("nothing here");
+    for (new, old, found) in [(version, None, Found::New), (None, version, Found::Old)] {
+        let item = Item {
+            path: "PIONEER/USBANLZ/P001/0001/ANLZ0000.EXT".into(), new, old, moves: false,
+            image: nowhere(), rejected: nowhere(), previous: nowhere(), target: path.clone(), sealed: nowhere(),
+        };
+        let look = |says: u32, bytes: usize| {
+            let mut file = [b"PMAI\0\0\0\x1c".as_slice(), &says.to_be_bytes()].concat();
+            file.resize(bytes, 0);
+            fs::write(&path, file).unwrap();
+            item.found().unwrap()
+        };
+        assert_eq!([look(1000, 1000), look(1056, 1056), look(944, 944)], [(found, true), (found, false), (found, false)]);
+        assert_eq!(look(1000, 944), (Found::Foreign, false), "the header says what is missing");
+        fs::write(&path, "PMAI").unwrap();
+        assert_eq!(item.found().unwrap(), (Found::Foreign, false));
+    }
+}
+
+#[test]
+fn two_songs_of_the_same_length_are_told_apart_by_their_dates() {
+    let stick = Stick::pulled_at(FILES, moves(FILES) - 1, Cut::BeforeIt).unwrap();
+    let song = "Contents/A/Same length as before.mp3";
+    fs::remove_file(stick.journal().join(".previous").join(song)).unwrap();
+    assert_eq!(stick.comes_back(), (new(FILES), None));
+
+    let stick = Stick::pulled_at(FILES, moves(FILES) - 1, Cut::BeforeIt).unwrap();
+    fs::remove_file(stick.journal().join(".previous").join(song)).unwrap();
+    dated(&stick.root().join(song), SystemTime::now() - 2000 * HOUR);
+    let (left, said) = stick.comes_back();
+    assert_eq!(left[Path::new(CATALOG)], "old catalog");
+    assert!(said.unwrap().contains("so the previous library was put back"));
+}
+
+/// FAT keeps local time. After a flight to the west everything on the stick is from the future.
+#[test]
+fn a_stick_can_travel_to_another_time_zone() {
+    let shift_all = |stick: &Stick, by: i64| {
+        for path in tree(stick.root()).into_keys().map(|path| stick.root().join(path)) {
+            let (date, by) = (fs::metadata(&path).unwrap().modified().unwrap(), (HOUR / 4 * u32::try_from(by.abs()).unwrap(), by < 0));
+            dated(&path, if by.1 { date - by.0 } else { date + by.0 });
+        }
+    };
+    for quarters in [-95, -36, -1, 0, 1, 23, 96] {
+        for at in 0..moves(FILES) {
+            for back in [false, true] {
+                // It travels after the pull.
+                let stick = Stick::new(FILES);
+                if back { stick.publish(None); stick.take_back(false, Some((at, IPAD[at % 5]))); } else { stick.publish(Some((at, IPAD[at % 5]))); }
+                if !stick.journal().exists() { continue; }
+                shift_all(&stick, quarters);
+                let expected = if back { previous(FILES) } else { new(FILES) };
+                assert_eq!(stick.comes_back(), (expected, None), "{quarters} quarters of an hour, move {at}, back {back}");
+            }
+            // It has travelled before the save.
+            let stick = Stick::new(FILES);
+            shift_all(&stick, 4 * 2000 + quarters);
+            stick.publish(Some((at, IPAD[at % 5])));
+            assert_eq!(stick.comes_back(), (new(FILES), None), "{quarters} quarters of an hour before the save, move {at}");
+            assert!(!stick.root().join("kept").exists(), "nobody else has written to it");
+        }
+    }
+}
+
+/// Before the stick comes back somebody sets a cue on a player.
+#[test]
+fn a_cue_stays_whatever_the_clock_of_the_player_says() {
+    let grid = "PIONEER/USBANLZ/P001/0001/ANLZ0000.DAT";
+    for at in 0..=moves(FILES) {
+        for late in [false, true] {
+            for longer in ["", " and a cue"] {
+                let stick = Stick::new(FILES);
+                stick.publish(Some((at, Cut::BeforeIt)));
+                let Ok(text) = fs::read_to_string(stick.root().join(grid)) else { continue };
+                let text = text.to_uppercase() + longer;
+                written(&stick, grid, &text, late);
+                let (left, said) = stick.comes_back();
+                assert_eq!((left.get(Path::new(grid)), said), (Some(&text), None), "after {at} moves, late {late}");
             }
         }
     }
@@ -331,108 +737,109 @@ fn a_file_that_did_not_reach_the_stick_whole_is_not_published() {
 
 #[test]
 fn a_receipt_cut_while_it_replaced_the_published_one_is_written_again() {
-    let real = journal();
-    for left in [None, Some(""), Some("{new}")] {
-        let stick = Stick::new(&real);
-        stick.sealed("{new, sealed}", left);
-        let mut expected = new();
-        expected.insert(RECEIPT.into(), if left == Some("{new}") { "{new}" } else { "{new, sealed}" }.into());
-        assert_eq!(stick.recover(), expected);
+    for (sealed, left, receipt) in [
+        ("{new, sealed}", None, "{new, sealed}"), ("{new, sealed}", Some(""), "{new, sealed}"),
+        ("{new, sealed}", Some("{n"), "{new, sealed}"), ("{new, sealed}", Some("{new}"), "{new}"),
+        ("{s}", Some("{"), "{s}"), ("{s}", Some("{s}"), "{s}"), // Shorter than it was at first.
+    ] {
+        let stick = Stick::new(FILES);
+        stick.publish(None);
+        stick.seal(sealed, left);
+        let mut expected = new(FILES);
+        expected.insert(RECEIPT.into(), receipt.into());
+        assert_eq!(stick.comes_back(), (expected, None), "{sealed} left as {left:?}");
     }
 }
 
 /// A version without this module misses the receipt, puts the previous one back, and refuses the stick from then on.
 #[test]
 fn a_stick_that_an_older_version_gave_up_on_is_finished() {
-    let real = journal();
-    let stick = Stick::new(&real);
-    stick.sealed("{new, sealed}", Some("{old}"));
-    put(&stick.journal(), ".incomplete".as_ref(), RECEIPT);
-    let mut expected = new();
-    expected.insert(RECEIPT.into(), "{new, sealed}".into());
-    assert_eq!(stick.recover(), expected);
-}
-
-/// A Mac collects the changes to a folder and may write them in any order, so a file can lose its old name first.
-#[test]
-fn a_file_without_any_name_does_not_block_the_stick() {
-    let real = journal();
-    for at in 0..Stick::new(&real).forward().len() {
-        for half in [false, true] {
-            let stick = Stick::new(&real);
-            let (from, to) = &stick.forward()[at];
-            stick.forward()[..at].iter().for_each(step);
-            let image = from.starts_with(stick.journal());
-            let song = from.ends_with("Contents/Z/A song that moves.mp3");
-            if half {
-                cut(&(from.clone(), to.clone()), Cut::HalfTheOldNameGone);
-                std::fs::remove_file(to).unwrap();
-            } else {
-                std::fs::remove_file(from).unwrap();
-            }
-            let mut expected = new();
-            let result = Publication::recover(stick.root(), JOURNAL);
-            if image || (song && !half) {
-                let error = result.unwrap_err().to_string();
-                assert!(error.contains("Save to this device again"), "{from:?}: {error}");
-                assert_eq!(error.contains("without that song"), song, "{error}");
-                expected = previous();
-                if song { expected.remove(Path::new("Contents/Z/A song that moves.mp3")); }
-            }
-            assert_eq!(stick.recover(), expected, "{from:?}, half gone: {half}");
-        }
+    for pull in [None, Some((0, Cut::BeforeIt)), Some((0, Cut::HalfTheOldNameGone))] {
+        let stick = Stick::new(FILES);
+        stick.publish(None);
+        stick.seal("{new, sealed}", Some("{old}"));
+        put(&stick.journal(), ".incomplete", RECEIPT);
+        pulled(pull, || stick.repair());
+        let mut expected = new(FILES);
+        expected.insert(RECEIPT.into(), "{new, sealed}".into());
+        let (mut left, said) = stick.comes_back();
+        left.remove(Path::new("PIONEER/rbxport/MANIFE~1.JSO")); // Nobody looks for it there.
+        assert_eq!((left, said), (expected, None), "{pull:?}");
     }
-}
-
-/// The folders that a move has to make first. The disk check leaves an empty file of one that was cut while it was made.
-fn folders_to_make((_, to): &(PathBuf, PathBuf)) -> Vec<PathBuf> {
-    to.ancestors().skip(1).take_while(|folder| !folder.exists()).map(Path::to_path_buf).collect()
-}
-
-fn cut_folder(folder: &Path) {
-    std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
-    std::fs::write(folder, "").unwrap();
 }
 
 #[test]
-fn a_folder_that_was_cut_while_it_was_made_is_made_again() {
-    let real = journal();
-    let mut cuts = 0;
-    for at in 0..Stick::new(&real).forward().len() {
-        for level in 0.. {
-            let stick = Stick::new(&real);
-            let all = stick.forward();
-            all[..at].iter().for_each(step);
-            let Some(folder) = folders_to_make(&all[at]).get(level).cloned() else { break };
-            cut_folder(&folder);
-            cuts += 1;
-            assert_eq!(stick.recover(), new(), "{folder:?} for {:?}", all[at]);
+fn an_older_journal_is_recovered_as_before() {
+    let stick = Stick::pulled_at(FILES, 5, Cut::BeforeIt).unwrap();
+    fs::remove_file(stick.journal().join(RECORD)).unwrap();
+    assert_eq!(stick.comes_back(), (new(FILES), None));
+    let replaced = (0..999).find(|at| {
+        let stick = Stick::pulled_at(FILES, *at, Cut::BeforeIt).unwrap();
+        let left = tree(stick.root());
+        left.keys().any(|path| path.starts_with(".journal/.previous")) && !left.contains_key(Path::new("Contents/A/A song with a new recording.mp3"))
+    });
+    let stick = Stick::pulled_at(FILES, replaced.unwrap() - 1, Cut::OldNameEmptied).unwrap();
+    fs::remove_file(stick.journal().join(RECORD)).unwrap();
+    let error = stick.repair().unwrap_err().to_string();
+    assert!(error.contains("Publication conflict"), "{error}");
+}
+
+/// A folder that was cut while it was made is an empty file for the system's check, so none may be made halfway.
+#[test]
+fn all_folders_are_made_before_the_first_move_and_go_again_if_it_does_not_come() {
+    let folders = |stick: &Stick| {
+        fn walk(at: &Path, into: &mut BTreeSet<PathBuf>) {
+            for path in fs::read_dir(at).unwrap().map(|entry| entry.unwrap().path()).filter(|path| path.is_dir()) { walk(&path, into); into.insert(path); }
         }
+        let mut into = BTreeSet::new();
+        walk(stick.root(), &mut into);
+        into.iter().map(|path| path.strip_prefix(stick.root()).unwrap().to_owned()).collect::<BTreeSet<_>>()
+    };
+    let first = Stick::pulled_at(FILES, 0, Cut::BeforeIt).unwrap();
+    let last = Stick::new(FILES);
+    last.publish(None);
+    assert_eq!(folders(&first), folders(&last));
+    assert!(folders(&first).contains(Path::new("Contents/E/A new album")));
+
+    let stick = Stick::new(FILES);
+    let before = folders(&stick);
+    let publication = Publication::new(stick.root(), JOURNAL).unwrap();
+    for path in ["Contents/E/A new album/Its first song.mp3", "Contents/A/Another song.mp3"] { put(publication.stage(), path, "new"); }
+    let paths = ["Contents/E/A new album/Its first song.mp3".into(), "Contents/A/Another song.mp3".into()];
+    let stopped = publication.commit_retained_with_absent_checked(&paths, &BTreeSet::new(), || {
+        assert!(stick.root().join("Contents/E/A new album").is_dir());
+        Err(io::Error::other("the user has changed their mind"))
+    });
+    assert!(stopped.is_err());
+    drop(publication);
+    assert_eq!(folders(&stick), before);
+}
+
+/// Pulled out while the folders were made, so there is no journal. What is left of one blocks the way to its songs.
+#[test]
+fn an_empty_file_instead_of_a_folder_does_not_stop_the_next_save() {
+    for cut in ["Contents", "Contents/B", "PIONEER", "PIONEER/rekordbox"] {
+        let stick = Stick::new(FIRST);
+        let _ = fs::remove_dir_all(stick.root().join(cut));
+        put(stick.root(), cut, "");
+        stick.publish(None);
+        assert_eq!(missing(&stick, true, false), None, "{cut}");
     }
-    assert!(cuts > 10, "{cuts}");
-    for undone in 0.. {
-        let mut last = true;
-        for level in 0.. {
-            let stick = Stick::new(&real);
-            stick.forward().iter().for_each(step);
-            put(&stick.journal(), ".rollback".as_ref(), "1");
-            for _ in 0..undone { if let Some(next) = stick.next_back() { step(&next); } }
-            let Some(next) = stick.next_back() else { break };
-            last = false;
-            let Some(folder) = folders_to_make(&next).get(level).cloned() else { break };
-            cut_folder(&folder);
-            assert_eq!(stick.recover(), previous(), "{folder:?} for {next:?} back");
-        }
-        if last { break; }
-    }
-    for folder in [".sealed", ".sealed/PIONEER", ".sealed/PIONEER/rbxport"] {
+}
+
+/// The folders of an older version's journal are made while the files move.
+#[test]
+fn a_folder_that_was_cut_in_the_journal_is_made_again() {
+    for folder in [".previous", ".previous/Contents", ".previous/PIONEER/rekordbox", ".sealed", ".sealed/PIONEER/rbxport", ".rejected"] {
         for back in [false, true] {
-            let stick = Stick::new(&real);
-            stick.forward().iter().for_each(step);
-            put(&stick.journal(), ".verification-required".as_ref(), "1");
-            cut_folder(&stick.journal().join(folder));
-            if back { Publication::rollback_pending(stick.root(), JOURNAL).unwrap(); }
-            assert_eq!(stick.recover(), if back { previous() } else { new() }, "{folder}");
+            for record in [false, true] {
+                let stick = Stick::pulled_at(FEW, 0, Cut::BeforeIt).unwrap();
+                if !record { fs::remove_file(stick.journal().join(RECORD)).unwrap(); }
+                let _ = fs::remove_dir_all(stick.journal().join(folder));
+                put(&stick.journal(), folder, "");
+                if back { put(&stick.journal(), ".rollback", "1"); }
+                assert_eq!(stick.comes_back(), (if back { previous(FEW) } else { new(FEW) }, None), "{folder}, back {back}, record {record}");
+            }
         }
     }
 }
@@ -442,13 +849,13 @@ fn a_folder_that_was_cut_while_it_was_made_is_made_again() {
 fn a_new_stick_does_not_stay_blocked_by_a_folder_that_was_cut() {
     let stick = tempfile::tempdir().unwrap();
     let there = |name: &str| stick.path().join(name).exists();
-    for empty in ["Contents", ".rbxport-staging-1", ".rbxport-retired-1"] { put(stick.path(), empty.as_ref(), ""); }
-    for whole in ["PIONEER", ".rbxport-staging-2"] { put(stick.path(), whole.as_ref(), "not ours"); }
+    for empty in ["Contents", ".rbxport-staging-1", ".rbxport-retired-1"] { put(stick.path(), empty, ""); }
+    for whole in ["PIONEER", ".rbxport-staging-2"] { put(stick.path(), whole, "not ours"); }
     create_dir_all(stick.path().join("Contents/A")).unwrap();
     assert!(create_dir_all(stick.path().join("PIONEER/rekordbox")).is_err());
     drop(Publication::new(stick.path(), JOURNAL).unwrap());
     assert!(!there(".rbxport-staging-1") && !there(".rbxport-retired-1"));
-    for whole in ["PIONEER", ".rbxport-staging-2"] { assert_eq!(std::fs::read(stick.path().join(whole)).unwrap(), b"not ours"); }
+    for whole in ["PIONEER", ".rbxport-staging-2"] { assert_eq!(fs::read(stick.path().join(whole)).unwrap(), b"not ours"); }
 }
 
 /// An empty file that no save can have left is somebody's, even if it is in the way.
@@ -456,149 +863,82 @@ fn a_new_stick_does_not_stay_blocked_by_a_folder_that_was_cut() {
 fn an_empty_file_outside_the_library_stays() {
     let disk = tempfile::tempdir().unwrap();
     for (file, folder) in [("Music", "Music/A"), ("Contents of my bag", "Contents of my bag/A"), ("A/PIONEER.txt", "A/PIONEER.txt/B")] {
-        put(disk.path(), file.as_ref(), "");
+        put(disk.path(), file, "");
         assert!(create_dir_all(disk.path().join(folder)).is_err(), "{file}");
         assert!(disk.path().join(file).is_file(), "{file}");
     }
     // The drive itself is never the folder in question, whatever it is called.
-    put(disk.path(), "Contents".as_ref(), "");
+    put(disk.path(), "Contents", "");
     assert!(clear_the_first_folders(&disk.path().join("Contents")).is_ok() && disk.path().join("Contents").is_file());
     assert!(clear_the_first_folders(disk.path()).is_ok() && !disk.path().join("Contents").exists());
 }
 
-/// Leaves the file only under its short name, as when the old name goes first and only half of it is gone.
-fn only_half_a_name((from, to): &(PathBuf, PathBuf)) -> (PathBuf, PathBuf) {
-    let short = short_name(from);
-    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-    std::fs::rename(from, &short).unwrap();
-    (short, from.clone())
-}
-
+/// Players leave the journal of their last change beside the database. Only one that is not finished stands in the way.
 #[test]
-fn half_a_name_is_enough_even_if_giving_the_other_half_back_is_cut_short() {
-    let real = journal();
-    let whole = |(from, _): &(PathBuf, PathBuf)| !std::fs::read(from).unwrap().is_empty();
-    for how in [None, Some(Cut::OldNameEmptied), Some(Cut::NewNameEmptied)] {
-        for at in 0..Stick::new(&real).forward().len() {
-            let stick = Stick::new(&real);
-            put(&stick.journal(), ".verification-required".as_ref(), "1");
-            let all = stick.forward();
-            if all[at].0.starts_with(stick.journal()) || !whole(&all[at]) && how.is_some() { continue; }
-            all[..at].iter().for_each(step);
-            let back = only_half_a_name(&all[at]);
-            if let Some(how) = how { cut(&back, how); }
-            Publication::recover(stick.root(), JOURNAL).unwrap();
-            assert_eq!(library(stick.root()), new(), "{how:?}, {:?}", all[at]);
-            Publication::rollback_pending(stick.root(), JOURNAL).unwrap();
-            assert_eq!(library(stick.root()), previous(), "{how:?}, {:?}", all[at]);
-        }
-        for undone in 0.. {
-            let stick = Stick::new(&real);
-            stick.forward().iter().for_each(step);
-            put(&stick.journal(), ".rollback".as_ref(), "1");
-            for _ in 0..undone { if let Some(next) = stick.next_back() { step(&next); } }
-            let Some(next) = stick.next_back() else { break };
-            let needed = next.0.starts_with(stick.journal()) || next.1.ends_with("Contents/Z/A song that moves.mp3");
-            if !needed || !whole(&next) && how.is_some() { continue; }
-            let back = only_half_a_name(&next);
-            if let Some(how) = how { cut(&back, how); }
-            assert_eq!(stick.recover(), previous(), "{how:?}, {next:?}");
-        }
-    }
-}
-
-/// The new file can lie beside its place under a short name, and be just as long. It is not the one that is missing.
-#[test]
-fn a_previous_file_that_is_lost_on_the_way_back_is_named_and_not_made_up() {
-    let real = journal();
-    for f in FILES.iter().filter(|f| f.old.is_some_and(|text| !text.is_empty())) {
-        for emptied in [false, true] {
-            let stick = Stick::new(&real);
-            stick.forward().iter().for_each(step);
-            put(&stick.journal(), ".rollback".as_ref(), "1");
-            let previous = stick.kept(".previous", f.path.as_ref());
-            while let Some(next) = stick.next_back().filter(|next| next.0 != previous) { step(&next); }
-            std::fs::remove_file(previous).unwrap();
-            let target = stick.root().join(f.path);
-            if emptied { std::fs::write(&target, "").unwrap(); }
-            if let Some(text) = f.new { std::fs::write(short_name(&target), text).unwrap(); }
-            for _ in 0..2 {
-                let error = Publication::recover(stick.root(), JOURNAL).unwrap_err().to_string();
-                assert!(error.contains(f.path) && error.contains("Erase the device"), "{error}");
-            }
-        }
-    }
-}
-
-/// A stick that loses power can also damage what was on it before. The new library does not need the previous file.
-#[test]
-fn an_emptied_previous_file_does_not_block_the_stick_or_pass_for_a_whole_one() {
-    let real = journal();
-    for f in FILES.iter().filter(|f| f.old.is_some_and(|text| !text.is_empty())) {
-        for how in [None, Some(Cut::OldNameEmptied), Some(Cut::NewNameEmptied)] {
-            let stick = Stick::new(&real);
-            put(&stick.journal(), ".verification-required".as_ref(), "1");
-            let all = stick.forward();
-            let at = all.iter().position(|(from, _)| *from == stick.root().join(f.path)).unwrap();
-            all[..at].iter().for_each(step);
-            std::fs::write(&all[at].0, "").unwrap();
-            if let (Some(how), true) = (how, f.new.is_some_and(|text| !text.is_empty())) {
-                settle(stick.root(), &stick.journal(), &stick.entries, &stick.moves, false).unwrap();
-                cut(&all[at + 1], how);
-            }
-            Publication::recover(stick.root(), JOURNAL).unwrap();
-            assert_eq!(library(stick.root()), new(), "{how:?}, {}", f.path);
-            let error = Publication::rollback_pending(stick.root(), JOURNAL).unwrap_err().to_string();
-            assert!(error.contains(f.path) && error.contains("Erase the device"), "{error}");
-            assert_eq!(library(stick.root()), new());
-        }
-    }
-}
-
-/// Once a previous file is lost, only the new library is left to go to, also through another pull.
-#[test]
-fn a_library_that_is_not_whole_any_more_is_not_put_back() {
-    let real = journal();
-    for path in ["Contents/A/A song with a new recording.mp3", "PIONEER/rekordbox/export.pdb"] {
-        for how in CHECKED {
-            let stick = Stick::new(&real);
-            put(&stick.journal(), ".verification-required".as_ref(), "1");
-            let all = stick.forward();
-            let at = all.iter().position(|(from, _)| *from == stick.root().join(path)).unwrap();
-            all[..at].iter().for_each(step);
-            std::fs::remove_file(&all[at].0).unwrap();
-            settle(stick.root(), &stick.journal(), &stick.entries, &stick.moves, false).unwrap();
-            cut(&all[at + 1], how);
-            Publication::recover(stick.root(), JOURNAL).unwrap();
-            assert_eq!(library(stick.root()), new(), "{how:?}, {path}");
-            let error = Publication::rollback_pending(stick.root(), JOURNAL).unwrap_err().to_string();
-            assert!(error.contains(path) && error.contains("Erase the device"), "{error}");
-            assert_eq!(library(stick.root()), new());
-        }
+fn a_finished_sqlite_journal_does_not_block_the_stick() {
+    let now = SystemTime::now();
+    for (bytes, when, goes) in [
+        (&b""[..], now - HOUR, true), (b"\0\0\0\0rest", now - HOUR, true), (b"", now + HOUR, true),
+        (b"\xd9\xd5\x05\xf9 a change", now - HOUR, false), (b"\0\0\0\0rest", now, false),
+    ] {
+        let stick = Stick::pulled_at(FEW, 3, Cut::BeforeIt).unwrap();
+        let journal = stick.root().join("PIONEER/rekordbox/exportLibrary.db-journal");
+        fs::write(&journal, bytes).unwrap();
+        dated(&journal, when);
+        clear_the_first_folders(stick.root()).unwrap();
+        assert_eq!(journal.exists(), !goes, "{bytes:?}");
+        assert_eq!(stick.repair().is_ok(), goes, "{bytes:?}");
     }
 }
 
 #[test]
-fn an_older_journal_is_recovered_as_before() {
-    let real = journal();
-    let stick = Stick::new(&real);
-    std::fs::remove_file(stick.journal().join(LENGTHS)).unwrap();
-    let all = stick.forward();
-    let at = all.iter().position(|(from, _)| from.ends_with("A song with a new recording.mp3") && !from.starts_with(stick.journal())).unwrap();
-    all[..at].iter().for_each(step);
-    cut(&all[at], Cut::OldNameEmptied);
-    let error = Publication::recover(stick.root(), JOURNAL).unwrap_err().to_string();
-    assert!(error.contains("Publication conflict"), "{error}");
+fn leftovers_under_other_names_go_with_the_next_save() {
+    let stick = Stick::new(FEW);
+    for path in ["PIONEER/rbxport/.tmpAbC123", ".PIONEER/rbxport/.tmpAbC123", "RBXPOR~1/publication.json", "RBXPOR~1/Contents/A/Song.mp3", "RBXPOR~3"] { put(stick.root(), path, ""); }
+    for path in ["RBXPOR~2/My own song.mp3", "RBXPOR~2.TXT", "PIONEER/rbxport/manifest.json"] { put(stick.root(), path, "mine"); }
+    drop(Publication::new(stick.root(), JOURNAL).unwrap());
+    let left = tree(stick.root());
+    assert!(!left.keys().any(|path| path.to_string_lossy().contains(".tmp") || path.starts_with("RBXPOR~1") || path.starts_with("RBXPOR~3")), "{left:?}");
+    assert_eq!(left.values().filter(|text| *text == "mine").count(), 3);
+}
+
+/// FAT erases the old name of the folder last, so an empty file can be left where the journal has to be.
+#[test]
+fn an_empty_file_with_the_name_of_the_journal_does_not_block_the_stick() {
+    let stick = Stick::new(FEW);
+    put(stick.root(), JOURNAL, "");
+    assert_eq!(stick.comes_back(), (previous(FEW), None));
+    put(stick.root(), JOURNAL, "");
+    stick.publish(None);
+    assert_eq!(stick.library(), new(FEW));
+}
+
+#[test]
+fn short_names_are_told_from_names_that_only_look_like_one() {
+    let short = |short: &str, long: &str| is_short_for(Path::new(short), Path::new(long));
+    for (name, long) in [
+        ("ASONGW~1.MP3", "A song with a new recording.mp3"), ("LONGN~12.JPE", "Long name.jpeg"), ("EXPORT~1.DB", "exportLibrary.db"),
+        ("EXPORT~2.DB-", "exportLibrary.db-wal"), ("MANIFE~1.JSO", "manifest.json"), ("ÉMILIE~1.MP3", "Émilie 1. Überraschung.mp3"),
+        ("E\u{301}MILIE~1.MP3", "Émilie 1. Überraschung.mp3"), ("__~1.MP3", "[] what.mp3"), ("AS3F2A~1.MP3", "A song.mp3"), ("A~1.MP3", "a, b.mp3"),
+    ] { assert!(short(name, long), "{name} for {long}"); }
+    for (name, long) in [
+        ("me~you.mp3", "me and you.mp3"), ("ME~YOU.MP3", "me and you.mp3"), ("ASONGW~1.WAV", "A song with a new recording.mp3"),
+        ("BSONGW~1.MP3", "A song with a new recording.mp3"), ("asongw~1.mp3", "A song with a new recording.mp3"),
+        ("ASONGWITH~1.MP3", "A song with a new recording.mp3"), ("~1.MP3", "A song.mp3"), ("A SONG~1.MP3", "A song.mp3"), ("ASONG~1", "A song.mp3"),
+    ] { assert!(!short(name, long), "{name} for {long}"); }
 }
 
 #[test]
 fn two_files_that_could_both_be_the_lost_one_are_not_guessed() {
     let folder = tempfile::tempdir().unwrap();
     let missing = folder.path().join("A long name.sync");
-    put(folder.path(), "ALONGN~1.SYN".as_ref(), "12345");
-    put(folder.path(), "ALONGN~2.TXT".as_ref(), "12345");
-    put(folder.path(), "ALONGN~3.SYN".as_ref(), "123456");
-    assert_eq!(under_short_name(&missing, 5).unwrap(), Some(folder.path().join("ALONGN~1.SYN")));
-    put(folder.path(), "ALONGN~4.SYN".as_ref(), "54321");
-    assert_eq!(under_short_name(&missing, 5).unwrap(), None);
+    let is_it = |path: &Path| Ok(length(path)? == Some(5));
+    put(folder.path(), "ALONGN~1.SYN", "12345");
+    put(folder.path(), "ALONGN~2.TXT", "12345");
+    put(folder.path(), "ALONGN~3.SYN", "123456");
+    put(folder.path(), "ALONGN~4.SYN", "54321");
+    assert!(!long_name_again(&missing, is_it).unwrap());
+    fs::remove_file(folder.path().join("ALONGN~4.SYN")).unwrap();
+    assert!(long_name_again(&missing, is_it).unwrap() && !long_name_again(&missing, is_it).unwrap());
+    assert_eq!(fs::read(&missing).unwrap(), b"12345");
 }
