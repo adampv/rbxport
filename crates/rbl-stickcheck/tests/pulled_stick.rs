@@ -17,7 +17,7 @@ use common::{codes, cues, playlist, tracks, wav};
 use rbl_export::{ExportOptions, SourceTrack, SyncSource};
 use rbl_stickcheck::{check_stick, Level, Options, Report};
 use std::{
-    collections::BTreeMap, path::{Path, PathBuf}, process::Command, thread::sleep, time::Duration,
+    path::{Path, PathBuf}, process::Command, thread::sleep, time::Duration,
     sync::{atomic::{AtomicBool, AtomicUsize, Ordering}, Mutex},
 };
 
@@ -93,7 +93,7 @@ fn check(stick: &Path) -> Report {
     check_stick(stick, &Options { workers: 1, ..Options::default() }, &mut |_| true)
 }
 
-/// Copies `image` until `done`, and says of each copy whether the swap was going on.
+/// Copies `image` until `done`, as fast as it can while the swap goes on, and says of each copy whether it did.
 fn pull(image: &Path, stick: &Path, album: &Path, done: &AtomicBool) -> Vec<(bool, PathBuf)> {
     let mut pulled = Vec::new();
     while !done.load(Ordering::Relaxed) {
@@ -101,6 +101,7 @@ fn pull(image: &Path, stick: &Path, album: &Path, done: &AtomicBool) -> Vec<(boo
         let swapping = stick.join(".rbxport-publication/publication.json").exists();
         std::fs::copy(image, &copy).unwrap(); // Takes no time and no room on APFS.
         pulled.push((swapping, copy));
+        if !swapping { sleep(Duration::from_millis(10)); }
     }
     pulled
 }
@@ -110,9 +111,18 @@ fn pull(image: &Path, stick: &Path, album: &Path, done: &AtomicBool) -> Vec<(boo
 struct Fate {
     /// Whether a player would play everything, had nobody plugged the stick in again. `None`: could not be looked at.
     played: Option<bool>,
+    /// Whether the app would refuse it without this fork's record of how long every file has to be.
+    refused_before: bool,
     mended_by_hand: bool,
     new_library: bool,
     trouble: Vec<String>,
+}
+
+/// Plugs a pulled stick in again. Says whether the Mac asked for First Aid first.
+fn plug_in_again(image: &Path) -> Result<(Plugged, bool), String> {
+    if let Ok(stick) = Plugged::new(image, &[]) { return Ok((stick, false)); }
+    first_aid(image)?;
+    Ok((Plugged::new(image, &[])?, true))
 }
 
 fn look(image: &Path, second: &[SourceTrack]) -> Result<Fate, String> {
@@ -122,10 +132,16 @@ fn look(image: &Path, second: &[SourceTrack]) -> Result<Fate, String> {
         let silent = ["missing-song", "empty", "cut-off", "damaged", "not-music", "unreadable", "missing-library", "damaged-library"];
         fate.played = Some(!codes(&check(stick.root()), Level::Error).iter().any(|code| silent.contains(code)));
     }
-    let stick = match Plugged::new(image, &[]) {
-        Ok(stick) => stick,
-        Err(_) => { fate.mended_by_hand = true; first_aid(image)?; Plugged::new(image, &[])? }
-    };
+    let twin = image.with_extension("twin.dmg");
+    std::fs::copy(image, &twin).unwrap();
+    let (stick, _) = plug_in_again(&twin)?;
+    let _ = std::fs::remove_file(stick.root().join(".rbxport-publication/.lengths.json"));
+    fate.refused_before = rbl_export::recover(stick.root()).is_err();
+    drop(stick);
+    std::fs::remove_file(twin).unwrap();
+
+    let (stick, by_hand) = plug_in_again(image)?;
+    fate.mended_by_hand = by_hand;
     if let Err(error) = rbl_export::recover(stick.root()) { fate.trouble.push(format!("the app does not finish the save: {error}")); }
     drop(stick);
 
@@ -146,10 +162,10 @@ fn look(image: &Path, second: &[SourceTrack]) -> Result<Fate, String> {
     Ok(fate)
 }
 
-/// Evenly spread, so that every part of the save is looked at.
-fn some(moments: BTreeMap<(usize, usize), PathBuf>, most: usize) -> Vec<PathBuf> {
+/// At most `most` of them, evenly spread, so that every part of the save is looked at.
+fn some<T>(moments: Vec<T>, most: usize) -> Vec<T> {
     let step = moments.len().div_ceil(most).max(1);
-    moments.into_values().step_by(step).collect()
+    moments.into_iter().step_by(step).collect()
 }
 
 #[test]
@@ -166,8 +182,9 @@ fn a_pulled_stick_always_comes_back() {
     sleep(Duration::from_secs(3)); // FAT counts in steps of two seconds.
 
     // Which moments one save shows is up to chance, so it is repeated until there are enough.
-    let (mut swap, mut rest) = (BTreeMap::new(), BTreeMap::new());
+    let (mut swap, mut rest) = (Vec::new(), Vec::new());
     let (mut seen, mut copies) = (std::collections::HashSet::new(), 0);
+    let start = std::time::Instant::now();
     for round in 0..12 {
         if swap.len() >= MOMENTS { break; }
         let (image, album) = (work.path().join("stick.dmg"), work.path().join(format!("round-{round}")));
@@ -184,16 +201,19 @@ fn a_pulled_stick_always_comes_back() {
             pulled
         });
         drop(stick);
-        for (n, (swapping, copy)) in pulled.into_iter().enumerate() {
-            copies += 1;
+        copies += pulled.len();
+        let (during, around): (Vec<_>, Vec<_>) = pulled.into_iter().partition(|(swapping, _)| *swapping);
+        rest.extend(around.into_iter().map(|(_, copy)| copy));
+        for (_, copy) in some(during, 4 * MOMENTS) {
             let sum = blake3::Hasher::new().update_reader(std::fs::File::open(&copy).unwrap()).unwrap().finalize();
-            if seen.insert(sum) { if swapping { &mut swap } else { &mut rest }.insert((n, round), copy); } else { std::fs::remove_file(copy).unwrap(); }
+            if seen.insert(sum) { swap.push(copy); }
         }
+        println!("Save {}: {copies} copies so far, {} different ones during the swap, after {:?}", round + 1, swap.len(), start.elapsed());
     }
-    println!("{copies} copies, {} different ones during the swap, {} before and after it", swap.len(), rest.len());
     assert!(swap.len() >= 20, "too few moments to say anything");
 
-    let moments: Vec<_> = some(swap, MOMENTS).into_iter().map(|copy| (true, copy)).chain(some(rest, MOMENTS / 3).into_iter().map(|copy| (false, copy))).collect();
+    let moments: Vec<_> = some(swap, MOMENTS).into_iter().map(|copy| (true, copy))
+        .chain(some(rest, MOMENTS / 3).into_iter().map(|copy| (false, copy))).collect();
     let (next, fates) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
     std::thread::scope(|scope| {
         for _ in 0..PORTS {
@@ -209,10 +229,13 @@ fn a_pulled_stick_always_comes_back() {
         let count = |what: &dyn Fn(&Fate) -> bool| fates.iter().filter(|(swapping, fate)| *swapping == during && what(fate)).count();
         println!("Pulled {when}: {} times", count(&|_| true));
         println!("  straight into a player: everything plays {}, something is silent {}, not looked at {}", count(&|f| f.played == Some(true)), count(&|f| f.played == Some(false)), count(&|f| f.played.is_none()));
+        println!("  back into the app without this fork's repair: refused {}", count(&|f| f.refused_before));
+        if during && count(&|f| f.refused_before) == 0 { println!("    so none of them was pulled inside a move, and this run says nothing about those"); }
         println!("  back into the app: whole again {}, in trouble {}", count(&|f| f.trouble.is_empty()), count(&|f| !f.trouble.is_empty()));
         println!("    with the new library {}, with the previous one {}", count(&|f| f.new_library), count(&|f| !f.new_library));
         println!("    only after First Aid {}", count(&|f| f.mended_by_hand));
     }
+    println!("All of that took {:?}", start.elapsed());
     let lost = fates.iter().filter(|(_, fate)| !fate.trouble.is_empty()).count();
     assert_eq!(lost, 0, "of {} pulled sticks", fates.len());
 }
