@@ -48,8 +48,10 @@ scripts/ipad-install.sh "Name of the iPad"
 This builds the app, signs it, installs it over the old one and starts it. The library stays. Do not delete the app
 from the iPad to "start clean": that deletes its library, too. Without a name, the script lists the devices it sees.
 
-Nobody has put this app on a real iPad yet. If the script stops, open `src-tauri/gen/apple/rbxport.xcodeproj` once: Xcode
-explains problems with accounts and certificates better than the command line does.
+Nobody has put this app on a real iPad yet. If the script stops, try `scripts/ipad-install.sh --debug` with the same name.
+That app is slower, but it is the kind that GitHub's Macs have built already. If that stops too, open
+`src-tauri/gen/apple/rbxport.xcodeproj` once: Xcode explains problems with accounts and certificates better than the command
+line does.
 
 Delete `src-tauri/gen/apple` and repeat step 4 after a change of `bundle` in `tauri.ios.conf.json`, or of Tauri.
 
