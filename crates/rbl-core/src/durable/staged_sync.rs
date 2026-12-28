@@ -1,4 +1,4 @@
-//! Opt-in pre-intent barriers for a private stage on macOS FAT.
+//! Opt-in pre-intent barriers for a private stage on macOS and iPadOS FAT.
 //!
 //! The serial path flushes every staged file and directory with its own
 //! `F_FULLFSYNC`, which on FAT asks the drive to flush its whole cache each
@@ -12,12 +12,12 @@
 //! retirement, verification and post-publication barriers are untouched.
 //! Anything this cannot vouch for answers [`Step::Fallback`], and the caller
 //! then runs the serial path in full: refusing to batch is always safe.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_vendor = "apple", test))]
 use std::path::Path;
 use std::{io, path::PathBuf};
 
 /// One batched step's outcome.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_vendor = "apple", test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
     Done,
@@ -29,7 +29,7 @@ enum Step {
 /// Syncs every file, then every directory (children before parents), then
 /// issues the final barrier. Real errors stop the commit; "unsupported" or a
 /// [`Step::Fallback`] stops the batch and returns `Ok(false)`.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_vendor = "apple", test))]
 fn sequence(
     files: &[PathBuf],
     directories: &[PathBuf],
@@ -57,24 +57,24 @@ fn sequence(
 /// `directories` are relative to the stage; the stage itself is the empty
 /// path. Returns whether every barrier was issued here; `Ok(false)` leaves
 /// them all to the serial path.
-#[cfg_attr(not(target_os = "macos"), allow(clippy::unnecessary_wraps, reason = "the shared staged-sync callback must propagate macOS I/O errors"))]
+#[cfg_attr(not(target_vendor = "apple"), allow(clippy::unnecessary_wraps, reason = "the shared staged-sync callback must propagate macOS I/O errors"))]
 pub(super) fn flush(
     publication: &super::Publication,
     files: &[PathBuf],
     directories: &[PathBuf],
 ) -> io::Result<bool> {
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     {
         macos::flush(publication, files, directories, macos::is_msdos)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(target_vendor = "apple"))]
     {
         let _ = (publication, files, directories);
         Ok(false)
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 mod macos {
     use super::{io, Path, PathBuf, Step};
     use rustix::fs::{Mode, OFlags};
