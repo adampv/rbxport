@@ -1,0 +1,54 @@
+name: iPad Swift
+
+# Compiles the Swift files for an iPad and for a simulated one, within a minute or two. The whole app takes far
+# longer (ipad-build.yml).
+#
+# It costs nothing: GitHub's standard machines are free in public repositories. The label must never end in
+# -large or -xlarge, because GitHub charges for those everywhere.
+
+on:
+  push:
+    branches: [ipad, "draft/**"]
+    paths: ["crates/rbl-ipad/**", ".github/workflows/ipad-swift.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ipad-swift-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compile:
+    if: ${{ !github.event.repository.private }}
+    runs-on: macos-26-intel # The ARM machines are often all taken.
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: xcodebuild -version && swift --version
+      # As Tauri does it for its own plugins. The oldest iPadOS is the one in tauri.ios.conf.json.
+      - name: Compile
+        working-directory: crates/rbl-ipad/ios
+        run: |
+          for sdk in iphoneos:arm64-apple-ios16.4 iphonesimulator:arm64-apple-ios16.4-simulator; do
+            path=$(xcrun --sdk "${sdk%%:*}" --show-sdk-path)
+            for kind in debug release; do
+              echo "::group::${sdk##*:} $kind"
+              swift build -c "$kind" --sdk "$path" --arch arm64 --build-path "$RUNNER_TEMP/${sdk%%:*}-$kind" \
+                -Xswiftc -sdk -Xswiftc "$path" -Xswiftc -target -Xswiftc "${sdk##*:}" \
+                -Xcc "--target=${sdk##*:}" -Xcxx "--target=${sdk##*:}"
+              echo "::endgroup::"
+            done
+          done
+      # Rust finds these functions by name when the app is linked.
+      - name: Are the functions there that Rust calls?
+        run: |
+          lib=$(find "$RUNNER_TEMP/iphoneos-release" -name 'librbl-ipad.a' | head -n 1)
+          nm -gU "$lib" | grep -o '_rbx_[a-z_]*' | sort -u | tee found.txt
+          grep -rhoE 'fn rbx_[a-z_]+' src-tauri/src/mobile/audio.rs src-tauri/src/mobile/jobs.rs |
+            grep -v rbx_ipad_audio_event | sed 's/fn /_/' | sort -u > wanted.txt
+          comm -13 found.txt wanted.txt | tee missing.txt
+          test ! -s missing.txt
