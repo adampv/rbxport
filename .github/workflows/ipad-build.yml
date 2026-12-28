@@ -47,30 +47,12 @@ jobs:
       - run: pnpm exec eslint src/ipad --max-warnings 0
       - run: pnpm exec vite build --config vite.ipad.config.ts --outDir dist/ipad --emptyOutDir
 
+  # Both versions in one job. GitHub cancels a job that gets no Mac within 15 minutes, and free ones are rare.
   app:
     needs: page
     if: ${{ !github.event.repository.private }}
-    name: app (${{ matrix.for }})
-    # GitHub cancels a job that gets no Mac within 15 minutes, and there are few free ones of each kind. So every
-    # job of this fork asks for another kind.
-    runs-on: ${{ matrix.mac }}
+    runs-on: macos-26
     timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - for: simulator
-            target: aarch64-sim
-            rust: aarch64-apple-ios-sim
-            mac: macos-15
-            xcode: "26.3"
-          # Compiles and links for a real iPad. Installing it there needs a signature, so that part is
-          # done on a Mac with an Apple account.
-          - for: iPad
-            target: aarch64
-            rust: aarch64-apple-ios
-            mac: macos-26
-            xcode: "26.6"
     env:
       # Line numbers in crash reports, without the rest of the debug data, which would fill the disk.
       # Not 0: the Swift parts would then be built for release, and Xcode 27 cannot link those with
@@ -82,7 +64,7 @@ jobs:
         with:
           persist-credentials: false
       # Not with DEVELOPER_DIR: Tauri does not pass that on, and Xcode then builds with another version.
-      - run: sudo xcode-select --switch /Applications/Xcode_${{ matrix.xcode }}.app && xcodebuild -version
+      - run: sudo xcode-select --switch /Applications/Xcode_26.6.app && xcodebuild -version
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -90,10 +72,10 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: rustup toolchain install --profile minimal && rustup target add ${{ matrix.rust }} # version: rust-toolchain.toml
+      - run: rustup toolchain install --profile minimal && rustup target add aarch64-apple-ios aarch64-apple-ios-sim # version: rust-toolchain.toml
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ matrix.target }}-${{ matrix.xcode }}
+          key: Xcode-26.6
           cache-on-failure: true
           save-if: ${{ github.event_name != 'pull_request' }}
 
@@ -101,18 +83,22 @@ jobs:
         run: |
           pnpm tauri ios init --ci --skip-targets-install
           pnpm tauri icon src-tauri/icons/icon.png --output src-tauri/gen > /dev/null
-      - name: Build
-        run: |
-          pnpm tauri ios build --ci --debug --no-sign --target ${{ matrix.target }}
-          df -h . | tail -n 1 # these machines have a small disk
+      - name: Build for a simulated iPad
+        run: pnpm tauri ios build --ci --debug --no-sign --target aarch64-sim
 
       - name: Start it in a simulated iPad
-        if: matrix.for == 'simulator'
         run: scripts/ipad-simulator.sh src-tauri/gen/apple/build/arm64-sim/rbxport.app "$RUNNER_TEMP/ipad"
+
+      # Compiles and links. Installing it there needs a signature, so that part is done on a Mac with an Apple account.
+      - name: Build for a real iPad
+        if: ${{ !cancelled() }}
+        run: |
+          pnpm tauri ios build --ci --debug --no-sign --target aarch64
+          df -h . | tail -n 1 # these machines have a small disk
 
       # Only a picture and text, and only for a week, so that it stays far below the free storage.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && matrix.for == 'simulator'
+        if: always()
         with:
           name: ipad-simulator
           path: ${{ runner.temp }}/ipad
