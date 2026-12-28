@@ -46,6 +46,8 @@ trait Decks: Send + Sync {
 static OPEN: Mutex<Vec<Weak<IpadSink>>> = Mutex::new(Vec::new());
 static DECKS: OnceLock<Box<dyn Decks>> = OnceLock::new();
 static AWAY: AtomicBool = AtomicBool::new(false);
+/// Held while the output is switched on or off, so that a quick return does not end up with a silent stream.
+static SWITCHING: Mutex<()> = Mutex::new(());
 
 fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
     held.lock().unwrap_or_else(PoisonError::into_inner)
@@ -70,8 +72,10 @@ impl Sink for IpadSink {
     fn stop(&self) -> Result<()> {
         self.stream().map_or(Ok(()), |s| s.stop())
     }
+    /// Not upstream's own answer: it also counts new headphones, which Apple's output follows by itself.
+    /// `AudioSession.swift` reports what really ends a stream.
     fn lost(&self) -> bool {
-        self.stream().is_none_or(|s| s.lost())
+        self.stream().is_none()
     }
 }
 
@@ -97,8 +101,12 @@ pub fn install<R: Runtime>(app: &AppHandle<R>) {
     rbx_ipad_audio_install();
 }
 
+/// Whether sound keeps the app awake.
+pub fn playing() -> bool { DECKS.get().is_some_and(|decks| decks.sounding()) }
+
 /// Opens the output for upstream's `Player`. iPadOS chooses where the sound goes, so the device is ignored.
 pub fn open(render: Render, _device: Option<String>, wish: StreamWish) -> Result<Arc<dyn Sink>> {
+    let _switching = lock(&SWITCHING);
     let code = rbx_ipad_audio_open();
     if code != 0 {
         return Err(DeckError::Device(format!("iPadOS did not give this app the sound output ({code})")));
@@ -115,7 +123,9 @@ pub fn closable(stream: Arc<dyn Sink>) -> Arc<dyn Sink> {
     sink
 }
 
-fn close() {
+fn close(only_if: impl FnOnce() -> bool) {
+    let _switching = lock(&SWITCHING);
+    if !only_if() { return; }
     let open: Vec<_> = lock(&OPEN).drain(..).filter_map(|held| held.upgrade()).collect();
     for sink in open {
         drop(lock(&sink.stream).take());
@@ -130,20 +140,20 @@ pub extern "C" fn rbx_ipad_audio_event(kind: i32) {
     match kind {
         SOUND_TAKEN => {
             decks.pause();
-            close();
+            close(|| true);
         }
         HEADPHONES_LEFT => decks.pause(),
         LEFT_APP => {
             AWAY.store(true, SeqCst);
             // Upstream's stream runs on silence after the last track. In the background iPadOS would count
-            // that as playing and never let the app sleep.
+            // that as playing and never let the app sleep. Ten seconds are for the next track of a list.
             std::thread::spawn(move || {
-                while AWAY.load(SeqCst) && decks.sounding() {
+                let mut silent = 0;
+                while AWAY.load(SeqCst) && silent < 20 {
+                    silent = if decks.sounding() { 0 } else { silent + 1 };
                     std::thread::sleep(Duration::from_millis(500));
                 }
-                if AWAY.load(SeqCst) {
-                    close();
-                }
+                close(|| AWAY.load(SeqCst));
             });
         }
         RETURNED => AWAY.store(false, SeqCst),

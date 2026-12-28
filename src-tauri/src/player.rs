@@ -188,6 +188,8 @@ pub struct Player {
     /// would go back to the default every time.
     limiter: Mutex<LimiterDto>,
     master_level: Mutex<f32>,
+    /// What the last engine's mixer was set to, for the next one.
+    knobs: Mutex<Option<Knobs>>,
     /// Whether the engine's load events go to the interface as `deck:*`.
     /// The browser's preview player is a second engine and keeps quiet: its
     /// deck A is not the player's deck A.
@@ -214,6 +216,7 @@ impl Player {
         Self {
             engine: Mutex::new(None),
             master_level: Mutex::new(1.0),
+            knobs: Mutex::new(None),
             open_sink,
             ticking: std::sync::atomic::AtomicBool::new(false),
             tick_requests: std::sync::atomic::AtomicU64::new(0),
@@ -238,6 +241,32 @@ impl Player {
     pub fn quiet(mut self) -> Self {
         self.emits_deck_events = false;
         self
+    }
+}
+
+/// The mixer's settings and which metronomes are on. They live in the engine,
+/// and the interface does not send them again when a new one takes its place.
+struct Knobs { mixer: Arc<rbl_deck::MixerSettings>, metronomes: [bool; 2] }
+
+impl Knobs {
+    fn of(engine: &Engine) -> Self {
+        Self { mixer: Arc::clone(engine.mixer()), metronomes: [Deck::A, Deck::B].map(|deck| engine.metronome_on(deck)) }
+    }
+
+    fn set(&self, engine: &Engine) {
+        use rbl_deck::Band;
+        let (old, new) = (&self.mixer, engine.mixer());
+        new.set_crossfade(old.crossfade());
+        new.set_curve(old.curve());
+        new.set_fade(old.fade());
+        for (old, new) in old.channels.iter().zip(&new.channels) {
+            new.set_trim(old.trim());
+            for band in [Band::High, Band::Mid, Band::Low] {
+                new.set_band(band, old.band(band));
+                new.set_kill(band, old.killed(band));
+            }
+        }
+        for (deck, on) in [Deck::A, Deck::B].into_iter().zip(self.metronomes) { engine.set_metronome(deck, on); }
     }
 }
 
@@ -279,7 +308,7 @@ impl Player {
             // Dropped, not stopped: whatever was playing was on the dead
             // stream. A clone held by a command in flight keeps the old
             // engine alive only until that command returns.
-            held.take();
+            self.let_go(&mut held);
             *self.last_recovery.lock() = Some(Instant::now());
             recovered = true;
         }
@@ -302,6 +331,7 @@ impl Player {
         let (sound, volume) = *self.metronome.lock();
         engine.metronome().set_sound(sound);
         engine.metronome().set_volume(volume);
+        if let Some(knobs) = self.knobs.lock().take() { knobs.set(&engine); }
         let engine = Arc::new(engine);
         *held = Some(Arc::clone(&engine));
         drop(held);
@@ -309,6 +339,13 @@ impl Player {
             let _ = app.emit("deck:reset", ());
         }
         Ok(engine)
+    }
+
+    /// Drops the engine, if there is one, and keeps its knobs.
+    fn let_go(&self, held: &mut Option<Arc<Engine>>) -> bool {
+        let Some(engine) = held.take() else { return false };
+        *self.knobs.lock() = Some(Knobs::of(&engine));
+        true
     }
 
     /// Whether enough time has passed since the last loss rebuild.
@@ -372,7 +409,7 @@ impl Player {
         drop(current);
         // Dropped rather than replaced: whatever is playing is on the old
         // device, and the next play opens the new one.
-        self.engine.lock().take().is_some()
+        self.let_go(&mut self.engine.lock())
     }
 
     pub fn device(&self) -> Option<String> {
@@ -388,7 +425,7 @@ impl Player {
         }
         *current = wish;
         drop(current);
-        self.engine.lock().take().is_some()
+        self.let_go(&mut self.engine.lock())
     }
 
     pub fn wish(&self) -> StreamWish {

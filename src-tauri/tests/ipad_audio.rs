@@ -66,6 +66,7 @@ fn run(ipad: bool) {
     let engine = player.engine(&h).unwrap(); load(&engine, &file, 1); engine.play(Deck::A);
     println!("[{name}] 1 playing            loudest {:.2}  position {}", listen(&opened), engine.snapshot().a.position_frames);
     let at = engine.snapshot().a.position_frames;
+    engine.mixer().set_crossfade(0.25); engine.mixer().channels[0].set_kill(rbl_deck::Band::High, true); engine.mixer().channels[1].set_trim(1.5); engine.set_metronome(Deck::B, true);
     if let Some(s) = latest(&opened) { s.interruption_began(); }
     if ipad { audio::rbx_ipad_audio_event(1); }
     println!("[{name}] 2 interrupted        loudest {:.2}  shown as playing {}  streams closed {}", listen(&opened), engine.snapshot().a.playing, closed.load(SeqCst));
@@ -78,6 +79,8 @@ fn run(ipad: bool) {
     let loud = listen(&opened);
     println!("[{name}] 4 after that         loudest {:.2}  position moved {}", loud, engine.snapshot().a.position_frames as i64 - at as i64);
     if ipad {
+        let mixer = engine.mixer(); // The interface does not send these again.
+        assert_eq!((mixer.crossfade(), mixer.channels[0].killed(rbl_deck::Band::High), mixer.channels[1].trim(), engine.metronome_on(Deck::B)), (0.25, true, 1.5, true));
         assert!(loud > 0.3, "sound is back"); let before = opened.lock().unwrap().len();
         audio::rbx_ipad_audio_event(2); let quiet = { listen(&opened); listen(&opened) };
         println!("[{name}] 5 headphones pulled  loudest {:.2}  shown as playing {}", quiet, engine.snapshot().a.playing);
@@ -87,9 +90,10 @@ fn run(ipad: bool) {
         println!("[{name}] 7 preview            loudest {:.2}  playing {}  deck playing {}", listen(&opened), preview.state().playing, engine.snapshot().a.playing);
         audio::rbx_ipad_audio_event(1); println!("[{name}] 8 taken again        preview playing {}", preview.state().playing);
         preview.play(&h, &player, "t", &file, 3000.0).unwrap(); println!("[{name}] 9 preview tapped     loudest {:.2}  playing {}", listen(&opened), preview.state().playing);
-        // Leaving the app: with nothing playing the output closes at once; with a track playing it runs on until that stops.
-        preview.stop(); let before = closed.load(SeqCst); audio::rbx_ipad_audio_event(3); std::thread::sleep(Duration::from_millis(100));
-        println!("[{name}] 10 left the app, quiet    streams closed {} more", closed.load(SeqCst) - before); audio::rbx_ipad_audio_event(4);
+        // Leaving the app: the output closes after ten silent seconds; with a track playing it runs on until that stops.
+        preview.stop(); let before = closed.load(SeqCst); audio::rbx_ipad_audio_event(3); std::thread::sleep(Duration::from_millis(9000));
+        let soon = closed.load(SeqCst) - before; std::thread::sleep(Duration::from_millis(1800)); let later = closed.load(SeqCst) - before;
+        println!("[{name}] 10 left the app, quiet    streams closed after 9 s {soon}, after 11 s {later}"); assert!(soon == 0 && later > 0); audio::rbx_ipad_audio_event(4);
         let two_seconds = || std::thread::sleep(Duration::from_millis(2100)); // upstream's RECOVERY_BACKOFF
         preview.play(&h, &player, "t", &file, 3000.0).unwrap();
         println!("[{name}] 10b tapped within 2 s of the last rebuild  loudest {:.2} (upstream waits 2 s between rebuilds)", listen(&opened)); preview.stop(); two_seconds();
