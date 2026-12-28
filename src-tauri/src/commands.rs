@@ -1860,6 +1860,9 @@ pub async fn export_tracks_to_device<R: tauri::Runtime>(
         reservation.catalog_revision = binding.as_ref().map(|binding| binding.catalog_revision.clone());
         reservation.check_catalog(stick)?;
         let selection = track_export_selection(&state, &library, &share, stick, reservation.volume()?, &tracks)?;
+        // A stick that was pulled out during a save may have its record back only after the repair.
+        let repair = if binding.is_none() { Some(reservation.volume()?) } else { None };
+        let selection = selection.for_stick_inspected(&state, &library, &share, stick, false, repair)?;
         if binding.is_some() { direct_export_library(&state, binding.as_ref())?; }
         write_export_registered(&progress_app, stick, &selection, defaults.as_ref(), compatibility_format, &reservation)
     })
@@ -7542,6 +7545,36 @@ mod tests {
         assert!(report.error.is_none(), "{:?}", report.error);
         assert!(report.report.is_some_and(|r| r.up_to_date || r.tracks > 0));
         assert!(!rbl_export::recovery_pending(stick), "the valid journal was recovered");
+    }
+
+    /// A stick pulled out while its record was swapped has none until the repair.
+    #[test]
+    fn a_single_track_joins_the_others_on_a_stick_that_was_pulled_out() {
+        use tauri::Manager;
+        const RECORD: &str = "PIONEER/rbxport/manifest.json";
+        let dir = tempfile::tempdir().unwrap();
+        let (state, _location, stick_dir) = export_rig(dir.path(), |_| {});
+        let stick = stick_dir.path();
+        let app = tauri::test::mock_app();
+        app.manage(std::sync::Arc::new(state));
+        let export = |index| tauri::async_runtime::block_on(super::export_tracks_to_device(
+            app.handle().clone(), app.state(), vec![rbl_db::fixture::track_id(index)], stick.to_string_lossy().into_owned(), None, None, None, None,
+        )).unwrap();
+        export(0);
+        let journal = stick.join(".rbxport-publication");
+        std::fs::create_dir_all(journal.join("PIONEER/rbxport")).unwrap();
+        std::fs::create_dir_all(journal.join(".previous/PIONEER/rbxport")).unwrap();
+        std::fs::write(journal.join("publication.json"), format!(r#"[{{"path": "{RECORD}", "present": true, "had_target": true, "exact": true}}]"#)).unwrap();
+        std::fs::copy(stick.join(RECORD), journal.join(RECORD)).unwrap();
+        std::fs::rename(stick.join(RECORD), journal.join(".previous").join(RECORD)).unwrap();
+
+        export(1);
+        let mut loose = rbl_export::Manifest::load(stick).unwrap().loose;
+        loose.sort_unstable();
+        let mut both = [0, 1].map(|index| rbl_db::fixture::track_id(index).parse::<u64>().unwrap());
+        both.sort_unstable();
+        assert_eq!(loose, both);
+        assert!(rbl_export::verify(stick).unwrap().is_ok());
     }
 
     /// An edit made with three tracks selected writes all three, and one
