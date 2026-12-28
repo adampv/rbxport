@@ -724,7 +724,7 @@ impl Publication {
         self.check_root()?;
         validate_paths(&[from.to_path_buf(), to.to_path_buf()])?;
         let mut moves = Self::moves(self.stage.path())?;
-        if moves.values().any(|source| source == from) || moves.contains_key(to) || self.root.join(to).try_exists()? {
+        if moves.values().any(|source| source == from) || moves.contains_key(to) || path_entry_exists(&self.root.join(to))? {
             return Err(std::io::Error::other("Conflicting staged relocation"));
         }
         moves.insert(to.to_path_buf(), from.to_path_buf());
@@ -1739,7 +1739,7 @@ fn published_at(journal: &Path) -> std::io::Result<std::time::SystemTime> {
 fn path_entry_exists(path: &Path) -> std::io::Result<bool> {
     match path.symlink_metadata() {
         Ok(_) => Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => Ok(false),
         Err(error) => Err(error),
     }
 }
