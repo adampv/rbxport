@@ -5,6 +5,9 @@
 #
 # The output folder gets a screenshot, what the app printed, its log files, the system's log of it and any
 # crash report, also when the check fails. WAIT sets how many seconds the page may take to appear.
+#
+# A small copy of the screenshot is also printed as text, for those who can read a job's log but not open its files.
+# To look at it, put that text into `base64 --decode > ipad.jpg`.
 set -euo pipefail
 
 app=$1 out=$2
@@ -30,7 +33,16 @@ collect() {
   sleep "${CRASH_WAIT:-5}"
   find "$HOME/Library/Logs/DiagnosticReports" -name "$name*" -newer "$out/started" -exec cp {} "$out/" \; 2> /dev/null || true
   xcrun simctl delete "$ipad" || true
-  rm -f "$out/started" "$out/ipad.bmp"
+  echo "::group::What the app printed"
+  tail -n 40 "$out/stdout.log" "$out/stderr.log" || true
+  echo "::endgroup::"
+  if [ -f "$out/ipad.png" ]; then
+    sips -s format jpeg -s formatOptions 45 -Z 1100 "$out/ipad.png" --out "$out/ipad.jpg" > /dev/null || true
+    echo "::group::The screenshot, small, as text"
+    base64 -b 120 -i "$out/ipad.jpg" || true
+    echo "::endgroup::"
+  fi
+  rm -f "$out/started" "$out/ipad.bmp" "$out/ipad.jpg"
 }
 trap collect EXIT
 
