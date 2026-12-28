@@ -11,6 +11,7 @@ export default defineConfig(async (env) => {
     // The iPad's own versions of upstream modules. Upstream's files stay as they are.
     resolve: { alias: [
       { find: /^@\/ipc\/client$/, replacement: here("./src/ipad/client.ts") },
+      { find: /^@\/store\/useAnalysis$/, replacement: here("./src/ipad/analysis.ts") },
       { find: /^@\/lib\/shortcuts$/, replacement: here("./src/ipad/shortcuts.ts") },
     ] },
     // Readable, stable class names, so ipad.css can restyle upstream's components.

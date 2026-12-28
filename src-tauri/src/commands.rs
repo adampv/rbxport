@@ -2879,7 +2879,11 @@ fn write_export_registered<R: tauri::Runtime>(
             done.set(u32::try_from(p.done).unwrap_or(u32::MAX));
             emit(p.stage, done.get(), p.title.clone(), Some(p));
         },
-        &|| cancel.load(std::sync::atomic::Ordering::Relaxed),
+        &|| {
+            #[cfg(mobile)]
+            crate::mobile::jobs::hold(&path);
+            cancel.load(std::sync::atomic::Ordering::Relaxed)
+        },
     )
     .map_err(|error| disconnected_during_export(destination, error));
     let cancelled = result.as_ref().err().is_some_and(|e| matches!(e.kind, ErrorKind::Cancelled));

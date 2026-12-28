@@ -166,7 +166,17 @@ mod platform {
     }
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(target_os = "ios")]
+mod platform {
+    pub(super) struct Request(Option<crate::ipad::Hold>);
+
+    impl Request {
+        pub(super) fn new(reason: &str) -> Self { Self(crate::ipad::keep_awake(reason)) }
+        pub(super) fn held(&self) -> bool { self.0.is_some() }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
 mod platform {
     /// Linux desktops each have their own inhibitor service; none is asked.
     pub(super) struct Request;

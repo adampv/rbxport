@@ -1,8 +1,11 @@
 //! Everything the iPad build adds to the shell. Desktop builds never compile it.
+pub mod ahead;
 pub mod audio;
 pub mod compat;
+pub mod hold;
+pub mod jobs;
 
-// The Swift half of `audio.rs`. Named here so that the linker keeps it.
+// The Swift half of `audio.rs` and `jobs.rs`. Named here so that the linker keeps it.
 #[cfg(target_os = "ios")]
 use rbl_ipad as _;
 

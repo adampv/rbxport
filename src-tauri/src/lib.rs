@@ -534,6 +534,8 @@ pub fn run() {
             // scriptable classes, before any Apple Event can arrive.
             crate::scripting::install(app.handle());
             spawn_library_load(app.handle().clone());
+            #[cfg(mobile)]
+            mobile::jobs::install(app.handle());
             // Join the network on start: a passive watcher that hears every
             // player and mixer and reports them, so the shell can offer LINK
             // the moment one appears. Nothing is transmitted until LINK is on.
@@ -598,6 +600,8 @@ pub fn run() {
             });
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(mobile)] mobile::jobs::ipad_analysis_waiting,
+            #[cfg(mobile)] mobile::jobs::ipad_analyse_track,
             browse_settings::rekordbox_browse_settings,
             browse_settings::rekordbox_view_colours,
             browse_settings::set_hot_cue_colour,

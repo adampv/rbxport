@@ -1,6 +1,7 @@
 // The iPad's version of upstream's backend client. Anything not named here is upstream's own.
 import * as upstreamClient from "../ipc/client";
 import type { Backend } from "../ipc/types";
+import { awayBackend } from "./away";
 import { keepHistory, menuBackend } from "./menu";
 
 export * from "../ipc/client";
@@ -17,6 +18,7 @@ const drawnInPage = () => Promise.resolve(false);
 function overrides(upstream: Backend): Partial<Backend> {
   return {
     ...menuBackend(upstream),
+    ...awayBackend(upstream),
     // There is one window. Upstream draws these in the page when the opener says no.
     openPreferences: drawnInPage,
     openSyncWindow: drawnInPage,

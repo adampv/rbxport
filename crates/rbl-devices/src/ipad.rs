@@ -1,6 +1,7 @@
 //! iPadOS shows an app only the drives a person has picked in the Files dialog, so that dialog keeps
 //! this list, and every place that asks for the connected drives reads it.
-use std::sync::{PoisonError, RwLock};
+use std::any::Any;
+use std::sync::{OnceLock, PoisonError, RwLock};
 
 use crate::Device;
 
@@ -15,3 +16,11 @@ pub fn set_drives(mut drives: Vec<Device>) {
 pub(crate) fn devices_from(_disks: &sysinfo::Disks) -> Vec<Device> {
     PICKED.read().unwrap_or_else(PoisonError::into_inner).clone()
 }
+
+/// Dropping it ends the request.
+pub type Hold = Box<dyn Any + Send + Sync>;
+static KEEP_AWAKE: OnceLock<fn(&str) -> Hold> = OnceLock::new();
+
+/// What `awake::KeepAwake` does here. The app sets it once, because this crate cannot talk to iPadOS itself.
+pub fn on_keep_awake(hold: fn(&str) -> Hold) { let _ = KEEP_AWAKE.set(hold); }
+pub(crate) fn keep_awake(reason: &str) -> Option<Hold> { KEEP_AWAKE.get().map(|hold| hold(reason)) }

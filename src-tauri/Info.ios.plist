@@ -24,11 +24,11 @@
   <key>NSLocalNetworkUsageDescription</key>
   <string>rbxport looks for DJ players and mixers on your network, so that they can load tracks from this iPad.</string>
 
-  <!-- Writing a USB stick goes on while the app is in the background. The names must start with the app's
-       identifier; ".*" stands for one name per export. -->
+  <!-- Stick writes and analysis go on after the person leaves the app (BackgroundJobs.swift). The names must
+       start with the app's identifier; ".*" stands for one name per job. -->
   <key>BGTaskSchedulerPermittedIdentifiers</key>
   <array>
-    <string>$(PRODUCT_BUNDLE_IDENTIFIER).export.*</string>
+    <string>$(PRODUCT_BUNDLE_IDENTIFIER).work.*</string>
   </array>
 
   <!-- A track keeps playing while the person uses another app. -->
