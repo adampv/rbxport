@@ -72,7 +72,7 @@ jobs:
       - name: Make a disk in memory
         run: |
           if diskutil erasevolume APFS sticks "$(hdiutil attach -nomount ram://12582912 | xargs)"; then
-            echo "TMPDIR=/Volumes/sticks" >> "$GITHUB_ENV"
+            echo "STICKS=/Volumes/sticks" >> "$GITHUB_ENV"
           fi
 
       - name: Pull sticks

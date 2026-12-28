@@ -12,6 +12,8 @@
 //! the same source, but writes some things at once that a Mac writes a little later.
 //!
 //!     cargo test -p rbl-stickcheck --test pulled_stick -- --ignored --nocapture
+//!
+//! `STICKS` can name the folder for the images, such as one on a disk in memory, where this takes less time.
 #![allow(clippy::pedantic, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::print_stdout, clippy::print_stderr)]
 
 mod common;
@@ -226,7 +228,8 @@ fn some<T>(moments: Vec<T>, most: usize) -> Vec<T> {
 #[test]
 #[ignore = "needs a Mac, a few gigabytes and half an hour"]
 fn a_pulled_stick_always_comes_back() {
-    let work = tempfile::tempdir().unwrap();
+    // Only the images: a Mac opens a stick at a folder that belongs to the user, and a disk in memory has no owners.
+    let work = std::env::var_os("STICKS").map_or_else(tempfile::tempdir, tempfile::tempdir_in).unwrap();
     let (first, second) = (library(&work.path().join("first"), false), library(&work.path().join("second"), true));
     let base = work.path().join("base.dmg");
     run(Command::new("hdiutil").args(["create", "-size", "300m", "-layout", "MBRSPUD", "-fs", "MS-DOS FAT32", "-volname", "STICK"]).arg(&base)).unwrap();
@@ -275,9 +278,10 @@ fn a_pulled_stick_always_comes_back() {
     std::thread::scope(|scope| {
         for _ in 0..PORTS {
             scope.spawn(|| while let Some((number, (swapping, copy))) = one() {
+                let plugged = Instant::now();
                 let fate = look(copy, &second).unwrap_or_else(|error| Fate { trouble: vec![error, second_opinion(copy)], ..Fate::default() });
                 let mut fates = fates.lock().unwrap();
-                println!("{} of {}, after {:?}: moment {number}, {}", fates.len() + 1, moments.len(), started.elapsed(), fate.in_words());
+                println!("{} of {}, after {:?}, in {:?}: moment {number}, {}", fates.len() + 1, moments.len(), started.elapsed(), plugged.elapsed(), fate.in_words());
                 fates.push((*swapping, fate));
             });
         }
