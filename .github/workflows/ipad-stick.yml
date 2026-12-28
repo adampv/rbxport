@@ -9,18 +9,30 @@ name: iPad stick
 on:
   push:
     branches: [ipad, "stick/**"]
-    paths:
+    paths: # everything that writes a stick or reads it back
       - Cargo.lock
+      - Cargo.toml
+      - rust-toolchain.toml
+      - crates/rbl-anlz/**
+      - crates/rbl-audio/**
       - crates/rbl-core/**
       - crates/rbl-export/**
+      - crates/rbl-onelibrary/**
+      - crates/rbl-pdb/**
       - crates/rbl-stickcheck/**
       - .github/workflows/ipad-stick.yml
   pull_request:
     branches: [ipad]
-    paths:
+    paths: # everything that writes a stick or reads it back
       - Cargo.lock
+      - Cargo.toml
+      - rust-toolchain.toml
+      - crates/rbl-anlz/**
+      - crates/rbl-audio/**
       - crates/rbl-core/**
       - crates/rbl-export/**
+      - crates/rbl-onelibrary/**
+      - crates/rbl-pdb/**
       - crates/rbl-stickcheck/**
       - .github/workflows/ipad-stick.yml
   workflow_dispatch:
