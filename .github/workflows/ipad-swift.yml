@@ -22,12 +22,11 @@ concurrency:
 jobs:
   compile:
     if: ${{ !github.event.repository.private }}
-    # GitHub cancels a job that gets no Mac within 15 minutes, and there are few free ones of each kind. So every
-    # job of this fork asks for another kind.
-    runs-on: macos-15-intel
+    # GitHub cancels a job that gets no Mac within 15 minutes. This kind has been free most often.
+    runs-on: macos-26-intel
     timeout-minutes: 15
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
