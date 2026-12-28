@@ -1,6 +1,6 @@
 //! The first save on an empty stick makes the library's folders. A stick pulled out while one of them is made has an
 //! empty file of that name instead, once iPadOS or macOS has checked it (see `docs/ipad/stick-safety.md`).
-#![allow(clippy::pedantic, clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::pedantic, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod common;
 
