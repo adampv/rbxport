@@ -175,9 +175,11 @@ fn replicate_with(source: &Path, scratch: &Path, sparse: &Sparse) -> io::Result<
         // Verification looks for every audio file and analysis companion, and
         // the legacy recovery stamps every output: the tree is there, with
         // stand-ins for everything that is not on the list.
+        // The system keeps folders of its own here, such as `.Trashes`, and may let no app read them.
         for entry in fs::read_dir(source)? {
             let entry = entry?;
-            if entry.file_name() != PUBLICATION {
+            let name = entry.file_name();
+            if name == ".PIONEER" || !name.to_string_lossy().starts_with('.') {
                 copy.tree(&entry.path())?;
             }
         }
@@ -868,6 +870,18 @@ mod tests {
             let sized: Vec<_> = tree_listing(scratch.path()).into_iter().filter(|f| f.1 >= 3 << 20).collect();
             assert!(sized.is_empty(), "{name}: left {sized:?}");
         }
+    }
+
+    /// The system may let no app read its own folders on a stick.
+    #[test]
+    fn the_folders_of_the_system_are_left_out() {
+        let (stick, _source) = stick(4096);
+        owe_a_verification(stick.path());
+        fs::create_dir(stick.path().join(".Trashes")).unwrap();
+        fs::create_dir(stick.path().join("My own songs")).unwrap();
+        let copy = replica(stick.path());
+        assert!(!copy.path().join(".Trashes").exists());
+        assert!(copy.path().join("My own songs").exists() && copy.path().join("Contents").exists());
     }
 
     /// The host's own confirmation, as the production path runs it.
