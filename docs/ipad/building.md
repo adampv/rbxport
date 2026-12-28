@@ -3,6 +3,9 @@
 The app is built on a Mac. GitHub's Macs do it for every change (`.github/workflows/ipad-build.yml`) and keep a
 screenshot, but only your own Mac can sign the app for your iPad.
 
+GitHub drops a job when none of its Macs is free for 15 minutes. The run then says "cancelled", and nothing is wrong with
+the code. "Re-run failed jobs" on the run's page tries again.
+
 ## The first time
 
 1. Install Xcode from the App Store and open it once. In Xcode > Settings: under Components, get the iPadOS platform;
@@ -32,14 +35,21 @@ screenshot, but only your own Mac can sign the app for your iPad.
 5. Connect the iPad with a cable, unlock it and tap Trust. Then switch on Settings > Privacy & Security > Developer
    Mode on the iPad and let it restart. The switch appears only once the iPad has been connected to Xcode.
 
+6. Tell Apple about the iPad, if the team has never used one: developer.apple.com/account > Devices > +. The number it
+   asks for is the identifier in Xcode > Window > Devices and Simulators. Without a device in the team, the first build
+   stops because there is nothing to sign for.
+
 ## Every time
 
 ```sh
-pnpm tauri ios run --release --no-watch --config src-tauri/gen/local.json
+scripts/ipad-install.sh "Name of the iPad"
 ```
 
 This builds the app, signs it, installs it over the old one and starts it. The library stays. Do not delete the app
-from the iPad to "start clean": that deletes its library, too.
+from the iPad to "start clean": that deletes its library, too. Without a name, the script lists the devices it sees.
+
+Nobody has put this app on a real iPad yet. If the script stops, open `src-tauri/gen/apple/rbxport.xcodeproj` once: Xcode
+explains problems with accounts and certificates better than the command line does.
 
 Delete `src-tauri/gen/apple` and repeat step 4 after a change of `bundle` in `tauri.ios.conf.json`, or of Tauri.
 
