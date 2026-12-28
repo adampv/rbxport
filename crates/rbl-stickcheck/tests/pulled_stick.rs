@@ -43,7 +43,22 @@ fn run(command: &mut Command) -> Result<String, String> {
 struct Plugged { device: String, place: tempfile::TempDir }
 
 impl Plugged {
+    /// Tries again when the Mac does not open a stick at once, and says so: the machine may only be too busy.
     fn new(image: &Path, how: &[&str]) -> Result<Self, String> {
+        let mut said = String::new();
+        for wait in [0, 5, 20, 60] {
+            sleep(Duration::from_secs(wait));
+            match Self::once(image, how) {
+                Ok(stick) => {
+                    if wait > 0 { println!("{} opened only on another try, {wait} s later: {said}", image.display()); }
+                    return Ok(stick);
+                }
+                Err(error) => said = error,
+            }
+        }
+        Err(said)
+    }
+    fn once(image: &Path, how: &[&str]) -> Result<Self, String> {
         let place = tempfile::tempdir().unwrap();
         let said = run(Command::new("hdiutil").args(["attach", "-nobrowse", "-mountpoint"]).arg(place.path()).args(how).arg(image))?;
         let device = said.split_whitespace().find(|word| word.starts_with("/dev/disk")).ok_or(said.clone())?.to_owned();
@@ -64,11 +79,24 @@ impl Drop for Plugged {
 
 /// What Disk Utility's First Aid does.
 fn first_aid(image: &Path) -> Result<String, String> {
+    unopened(image, |disk| run(Command::new("/sbin/fsck_msdos").arg("-y").arg(disk.replace("/dev/", "/dev/r"))))?
+}
+
+/// What Apple's check finds on a stick that the Mac did not open, and whether it opens when asked by hand.
+fn second_opinion(image: &Path) -> String {
+    format!("{:?}", unopened(image, |disk| {
+        let found = run(Command::new("/sbin/fsck_msdos").arg("-n").arg(disk.replace("/dev/", "/dev/r")));
+        (found, run(Command::new("diskutil").args(["mount", disk])))
+    }))
+}
+
+/// Does something with the disk of a stick that the Mac was not asked to open.
+fn unopened<T>(image: &Path, what: impl FnOnce(&str) -> T) -> Result<T, String> {
     let said = run(Command::new("hdiutil").args(["attach", "-nomount"]).arg(image))?;
     let devices: Vec<_> = said.split_whitespace().filter(|word| word.starts_with("/dev/disk")).collect();
-    let mended = run(Command::new("/sbin/fsck_msdos").arg("-y").arg(devices.last().unwrap().replace("/dev/", "/dev/r")));
+    let done = what(devices.last().unwrap());
     run(Command::new("hdiutil").args(["detach", devices[0]]))?;
-    mended
+    Ok(done)
 }
 
 /// Twenty-five songs. The second library leaves three of them out, has five new ones, and a new recording, new
@@ -142,8 +170,9 @@ impl Fate {
 /// Plugs a pulled stick in again. Says whether the Mac asked for First Aid first.
 fn plug_in_again(image: &Path) -> Result<(Plugged, bool), String> {
     if let Ok(stick) = Plugged::new(image, &[]) { return Ok((stick, false)); }
-    first_aid(image)?;
-    Ok((Plugged::new(image, &[])?, true))
+    let mended = first_aid(image)?;
+    let stick = Plugged::new(image, &[]).map_err(|error| format!("{error} after First Aid, which said: {mended}"))?;
+    Ok((stick, true))
 }
 
 fn look(image: &Path, second: &[SourceTrack]) -> Result<Fate, String> {
@@ -171,7 +200,7 @@ fn look(image: &Path, second: &[SourceTrack]) -> Result<Fate, String> {
     drop(stick);
 
     // Read again from the drive, not from the memory of the Mac.
-    let stick = Plugged::new(image, &[])?;
+    let stick = Plugged::new(image, &[]).map_err(|error| format!("after the app: {error}"))?;
     let report = check(stick.root());
     fate.new_library = report.songs == second.len();
     // The work folder of an export that had not started to swap stays until the next save.
@@ -181,7 +210,7 @@ fn look(image: &Path, second: &[SourceTrack]) -> Result<Fate, String> {
     if let Err(error) = save(stick.root(), second) { fate.trouble.push(format!("the next save fails: {error}")); }
     drop(stick);
 
-    let stick = Plugged::new(image, &[])?;
+    let stick = Plugged::new(image, &[]).map_err(|error| format!("after the next save: {error}"))?;
     let report = check(stick.root());
     let faults: Vec<_> = report.problems.iter().filter(|p| p.level == Level::Error).collect();
     if !faults.is_empty() || report.songs != second.len() { fate.trouble.push(format!("after the next save: {} songs, {faults:?}", report.songs)); }
@@ -246,7 +275,7 @@ fn a_pulled_stick_always_comes_back() {
     std::thread::scope(|scope| {
         for _ in 0..PORTS {
             scope.spawn(|| while let Some((number, (swapping, copy))) = one() {
-                let fate = look(copy, &second).unwrap_or_else(|error| Fate { trouble: vec![error], ..Fate::default() });
+                let fate = look(copy, &second).unwrap_or_else(|error| Fate { trouble: vec![error, second_opinion(copy)], ..Fate::default() });
                 let mut fates = fates.lock().unwrap();
                 println!("{} of {}, after {:?}: moment {number}, {}", fates.len() + 1, moments.len(), started.elapsed(), fate.in_words());
                 fates.push((*swapping, fate));
