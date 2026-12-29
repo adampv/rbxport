@@ -5,7 +5,9 @@
 #   scripts/ipad-setup.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
-PATH=$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.cargo/bin # a Terminal window from before an installation
+# First rustup's commands, because a Rust from Homebrew cannot build for an iPad. The last two are for a Terminal window
+# from before an installation.
+PATH=$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin:$PATH:/opt/homebrew/bin:/usr/local/bin
 
 config=src-tauri/gen/local.json
 project=src-tauri/gen/apple
@@ -22,7 +24,8 @@ xcodebuild -checkFirstLaunchStatus > /dev/null 2>&1 || you "Open Xcode once and 
 done_with "$(xcodebuild -version | head -1)"
 
 sdk=$(xcrun --sdk iphoneos --show-sdk-version)
-if ! xcrun simctl list runtimes | grep -q "^iOS $sdk "; then
+there=$(xcrun simctl list runtimes) # not in a pipe, because grep stops reading at the first match
+if ! grep -q "^iOS $sdk " <<< "$there"; then
   echo "Getting the iPadOS platform from Apple. That is several GB."
   xcodebuild -downloadPlatform iOS
 fi
@@ -34,7 +37,9 @@ command -v rustup > /dev/null || you "Install Rust, the language of rbxport's en
   "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"
 command -v node > /dev/null || brew install node
 command -v pnpm > /dev/null || brew install pnpm
-[ "$(node -p 'process.versions.node.split(".")[0]')" -ge 22 ] || you "Your Node is too old for rbxport:" "brew install node"
+command -v pod > /dev/null || brew install cocoapods # Tauri makes no Xcode project without it, although this one has no use for it
+node -e 'const [major, minor] = process.versions.node.split("."); process.exit(major > 22 || (major == 22 && minor >= 12) ? 0 : 1)' ||
+  you "Your Node is too old: rbxport needs 22.12 or newer. Update it with the tool that installed it. It is $(node --version) at $(command -v node)"
 rust=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
 rustup toolchain install "$rust" --profile minimal
 rustup target add --toolchain "$rust" aarch64-apple-ios aarch64-apple-ios-sim
@@ -50,14 +55,15 @@ if [ ! -f "$config" ]; then
   echo "The identifier is the app's hidden name, for example com.yourname.rbexport. Never change it later: to the iPad,"
   echo "another identifier is another app with an empty library."
   id=
-  until [[ $id =~ ^[A-Za-z][A-Za-z0-9-]*(\.[A-Za-z0-9-]+)+$ ]]; do read -r -p "Identifier: " id; done
+  until [[ $id =~ ^[A-Za-z][A-Za-z0-9-]*(\.[A-Za-z][A-Za-z0-9-]*)+$ ]]; do read -r -p "Identifier: " id; done
   mkdir -p "$(dirname "$config")"
   printf '{ "identifier": "%s", "bundle": { "iOS": { "developmentTeam": "%s" } } }\n' "$id" "$team" > "$config"
 fi
 done_with "$config"
 
-if [ ! -d "$project/rbxport.xcodeproj" ]; then
-  pnpm tauri ios init --ci --skip-targets-install --config "$config"
+if [ ! -f "$project/rbxport.xcodeproj/project.pbxproj" ]; then
+  pnpm tauri ios init --ci --skip-targets-install --config "$config" ||
+    you "Read the message above. If it is about the identifier, delete $config and answer again."
 fi
 pnpm tauri icon src-tauri/icons/icon.png --output src-tauri/gen > /dev/null # rbxport's icon instead of Tauri's
 done_with "the Xcode project"
@@ -77,13 +83,15 @@ fi
 
 cat << 'EOF'
 
-This Mac is ready. The rest needs the iPad:
+This Mac is ready. The rest needs the iPad, and only once:
 
 1. In Xcode > Settings > Accounts, sign in with the Apple account of your team, if you have not.
 2. Connect the iPad with a cable, unlock it and tap Trust.
-3. On the iPad, switch on Settings > Privacy & Security > Developer Mode, and let it restart. The switch is only there
-   after step 2.
-4. If your team has never used an iPad, add this one at https://developer.apple.com/account > Devices > +. The number it
-   asks for is the identifier in Xcode > Window > Devices and Simulators.
-5. Run scripts/ipad-install.sh. It shows the name of your iPad and says how to go on.
+3. In Xcode, open Xcode > Open Developer Tool > Device Hub, select the iPad and click Pair, if that button is there.
+   Before Xcode 27 the window is Window > Devices and Simulators.
+4. On the iPad, switch on Settings > Privacy & Security > Developer Mode, and let it restart. Then unlock it, tap Enable
+   and enter its passcode. The switch is only there after step 3.
+5. Open https://developer.apple.com/account > Devices. If this iPad is not in the list, add it with +. It asks for the
+   UDID: select the iPad in the Finder, click the line below its name until the UDID shows up, Control-click it and copy.
+6. Run scripts/ipad-install.sh. It shows the name of your iPad and says how to go on.
 EOF

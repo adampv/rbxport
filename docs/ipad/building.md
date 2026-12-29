@@ -15,18 +15,25 @@ The app is built on a Mac. One of GitHub's Macs does it for every pull request i
    scripts/ipad-setup.sh
    ```
 
-   It gets Apple's iPadOS platform, Rust, Node, pnpm and rbxport's own parts, and makes the Xcode project. Where it
-   needs you, for Homebrew and Rust for example, it stops with one instruction. Follow it and start the script again.
+   It gets Apple's iPadOS platform, Rust, Node, pnpm, CocoaPods and rbxport's own parts, and makes the Xcode project.
+   Where it needs you, for Homebrew and Rust for example, it stops with one instruction. Follow it and start the script
+   again.
 
    It asks two questions and keeps the answers in `src-tauri/gen/local.json`, which Git ignores. The **team ID** is
    under Membership details at [developer.apple.com/account](https://developer.apple.com/account). The **identifier** is
    yours to choose, but never change it afterwards: to the iPad, another identifier is another app with an empty
-   library. The name under the icon is something else. It is in `src-tauri/Info.ios.plist` and can change at any time.
-3. Connect the iPad with a cable, unlock it and tap Trust. Then switch on Settings > Privacy & Security > Developer Mode
-   on the iPad and let it restart. The switch appears only once the iPad has been connected to Xcode.
-4. Tell Apple about the iPad, if the team has never used one: developer.apple.com/account > Devices > +. The number it
-   asks for is the identifier in Xcode > Window > Devices and Simulators. Without a device in the team, the first build
-   stops because there is nothing to sign for.
+   library. A wrong team ID can be corrected in that file. The name under the icon is something else. It is in
+   `src-tauri/Info.ios.plist` and can change at any time.
+3. Connect the iPad with a cable, unlock it and tap Trust. In Xcode, open Xcode > Open Developer Tool > Device Hub,
+   select the iPad and click Pair, if that button is there. Before Xcode 27 the window is Window > Devices and
+   Simulators.
+4. On the iPad, switch on Settings > Privacy & Security > Developer Mode, and let it restart. Then unlock it, tap Enable
+   and enter its passcode. [Apple](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)
+   shows the switch only after step 3.
+5. Look for this iPad at [developer.apple.com/account](https://developer.apple.com/account) > Devices. If it is not in
+   the list, add it with +. It asks for the UDID: select the iPad in the Finder, click the line below its name until the
+   UDID shows up, Control-click it and copy. Do this before the first build. Later, Xcode goes on using a permission
+   that does not name this iPad, until you move it away as described [below](#every-time).
 
 ## Every time
 
@@ -35,18 +42,26 @@ scripts/ipad-install.sh "Name of the iPad"
 ```
 
 This builds the app, signs it, installs it over the old one and starts it. The library stays. Do not delete the app from
-the iPad to "start clean": that deletes its library, too. Without a name, the script lists the devices it sees.
+the iPad to "start clean": that deletes its library, too. Without a name, the script lists the devices it sees. After a
+`git pull`, run `scripts/ipad-setup.sh` first, because an update can need new parts.
 
-Nobody has put this app on a real iPad yet. If the script stops, try `scripts/ipad-install.sh --debug` with the same
-name. That app is slower, but it is the kind that GitHub's Macs have built already. If that stops too, open
+The build takes much longer than an iPad stays awake. Unlock it when the script asks for that. macOS may ask for your
+password, too, before it lets Xcode use your certificate.
+
+Nobody has put this app on a real iPad yet. If the build fails, try `scripts/ipad-install.sh --debug` with the same
+name. That app is slower, but it is the kind that GitHub's Macs have built already. If that fails too, open
 `src-tauri/gen/apple/rbxport.xcodeproj` once: Xcode explains problems with accounts and certificates better than the
 command line does.
 
 Delete `src-tauri/gen/apple` and run `scripts/ipad-setup.sh` again after a change of `bundle` in `tauri.ios.conf.json`,
 or of Tauri.
 
-**At least once a year** the app has to be installed again, because Apple's permission inside it runs out. On that day
-it stops opening, but its data stays. Do it before a trip, not on one.
+**After a year at most the app stops opening**, because Apple's permission inside it runs out. Its data stays. The
+script prints the day. Installing the app again does not move that day by itself: Xcode [uses the same
+permission](https://developer.apple.com/help/account/provisioning-profiles/edit-download-or-delete-profiles) until it
+has run out. For a new one before a trip, move the files in `~/Library/Developer/Xcode/UserData/Provisioning Profiles`
+to another folder (before Xcode 16: `~/Library/MobileDevice/Provisioning Profiles`), install the app again, and look at
+the new day.
 
 ## The first evening with the iPad
 
@@ -57,6 +72,10 @@ that sleeps while it holds a stick, how much memory there is, and whether sound 
 You need a USB stick that nobody needs any more and ten songs in the Files app. The test writes only in a folder of its
 own and deletes it at the end. Its report names no stick and no song. "Copy Report" puts it on the clipboard, for
 whoever works on the app next.
+
+At its first start the app makes an empty library, and iPadOS asks whether it may find devices on the local network.
+That is for PRO DJ LINK, so allow it. Songs are analyzed as soon as they are imported. Stay in the app until that is
+done, and during a sync: iPadOS stops an app that nobody looks at.
 
 ## When GitHub does not run the jobs
 
