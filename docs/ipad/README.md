@@ -37,11 +37,14 @@ The desktop app has to keep working, too. It does not contain `src/ipad/`, `src-
 `crates/rbl-devices/src/ipad.rs`, but its build checks the types in `src/ipad/`. The changes in the engine, such as
 `half_done.rs`, are in it: test them there as well.
 
-GitHub's Macs build the app after every push to `ipad` or to a branch called `draft/...`, and start it in a simulated
-iPad. The run keeps a screenshot, and a small copy of it stands in the log. After a change of what writes a stick,
-another Mac pulls a FAT32 stick image out during real saves (`ipad-stick.yml`, also for branches called `stick/...`). A
-push that only changes `.md` files starts nothing, unless one of them is in a folder that `ipad-stick.yml` watches, such
-as `crates/rbl-stickcheck/README.md`.
+After a push to `ipad` or to a branch called `draft/...`, GitHub checks the types and builds the page, on Linux. Its
+Macs work only for a pull request into `ipad`, such as the one for an upstream release, and when somebody starts them
+with "Run workflow" on the Actions page, which GitHub shows once `ipad` is the default branch. A Mac then builds the app
+and starts it in a simulated iPad. The run keeps a screenshot, and a small copy of it stands in the log. If the pull
+request changes what writes a stick, another Mac pulls a FAT32 stick image out during real saves (`ipad-stick.yml`).
+
+Keep it that rare. GitHub has stopped the jobs of this fork once, see
+[building.md](building.md#when-github-does-not-run-the-jobs).
 
 ## More
 
