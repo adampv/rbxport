@@ -50,7 +50,8 @@ pub struct Pick<A> {
 pub struct Drive {
     /// The folder it starts at.
     pub root: PathBuf,
-    /// `msdos` for FAT, `exfat`, `apfs`...
+    /// `msdos` for FAT, `exfat`, `apfs`... Nobody has said yet what iPadOS calls them, so another name is no reason to
+    /// refuse a stick. It cannot write on a format that it does not know itself.
     pub format: String,
     /// The space is counted in pieces of this size.
     pub piece: u64,
@@ -99,11 +100,8 @@ pub fn refusal(picked: &Path, drive: Option<&Drive>) -> Option<String> {
     if !starts_at(picked, drive) {
         return Some("That is a folder, not a whole stick. In Apple's window, tap the name of the stick in the list on the left. Then tap Open, without going into a folder.".into());
     }
-    if !drive.local {
+    if !drive.local && !of_service(picked) {
         return Some("That is a drive in the network. A stick for a player has to be plugged into the iPad.".into());
-    }
-    if !matches!(drive.format.to_ascii_lowercase().as_str(), "msdos" | "exfat" | "hfs" | "apfs") {
-        return Some(format!("The app does not know this format: \u{201c}{}\u{201d}. It writes only on formats it knows, so that nothing on the stick can break.", drive.format));
     }
     if drive.read_only {
         return Some(format!("iPadOS can read this drive but not write on it. Its format is {}. Players take FAT32 and exFAT.", drive.format_name()));
@@ -112,10 +110,11 @@ pub fn refusal(picked: &Path, drive: Option<&Drive>) -> Option<String> {
 }
 
 /// Whether the drive starts at this folder. The second way is for the case that iPadOS calls the start of the drive
-/// something else than the dialog does: every folder of this service is one drive.
-fn starts_at(folder: &Path, drive: &Drive) -> bool {
-    plain(folder) == plain(&drive.root) || folder.parent().and_then(Path::file_name).is_some_and(|service| service == SERVICE)
-}
+/// something else than the dialog does.
+fn starts_at(folder: &Path, drive: &Drive) -> bool { plain(folder) == plain(&drive.root) || of_service(folder) }
+
+/// Every folder of this service is one drive that is plugged in.
+fn of_service(folder: &Path) -> bool { folder.parent().and_then(Path::file_name).is_some_and(|service| service == SERVICE) }
 
 /// `/var` is a second name of `/private/var`, and iPadOS uses both.
 fn plain(path: &Path) -> PathBuf {

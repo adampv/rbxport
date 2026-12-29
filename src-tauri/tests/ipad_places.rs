@@ -263,10 +263,12 @@ fn only_a_whole_drive_is_taken_as_a_stick() {
     assert_eq!(refusal(stick.strip_prefix("/private").map(|path| Path::new("/").join(path)).unwrap().as_path(), Some(&good)), None);
     assert_eq!(says(Some(&Drive { root: "/somewhere".into(), ..good.clone() })), "");
     assert!(says(None).contains("plugged in"));
-    assert!(says(Some(&Drive { local: false, ..good.clone() })).contains("network"));
+    let (server, far) = ("/private/var/mobile/Library/LiveFiles/com.apple.filesystems.smbclientd/1111", false);
+    assert!(refusal(Path::new(server), Some(&Drive { local: far, ..drive(server) })).unwrap().contains("network"));
+    // iPadOS may use other words for a stick than a Mac does.
+    assert_eq!(says(Some(&Drive { local: far, format: "lifs".into(), ..good.clone() })), "");
     assert!(says(Some(&Drive { inside: true, ..good.clone() })).contains("on this iPad"));
     assert!(says(Some(&Drive { read_only: true, ..good.clone() })).contains("not write"));
-    assert!(says(Some(&Drive { format: "lifs".into(), ..good.clone() })).contains("lifs"));
     let format = |format: &str, pieces| Drive { format: format.into(), pieces, ..good.clone() }.format_name();
     assert_eq!([format("MSDOS", 70_000), format("msdos", 60_000), format("exfat", 1), format("ntfs", 1)], ["FAT32", "FAT", "exFAT", "ntfs"]);
 }
