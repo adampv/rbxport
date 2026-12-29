@@ -7,6 +7,8 @@ export function installTouchGestures(): void {
   let heading = false;
   const mouse = (type: string, target: EventTarget) => target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: at.x, clientY: at.y, button: 0, buttons: type === "mouseup" ? 0 : 1, view: window }));
   let source: HTMLElement | null = null, data: DataTransfer | null = null, over: Element | null = null;
+  // Two fingers would make the whole page bigger than its window.
+  window.addEventListener("gesturestart", (e) => e.preventDefault(), { passive: false });
   // Registered before src/main.tsx adds its own preventDefault, so this sees only what a component did.
   window.addEventListener("contextmenu", (e) => { if (!e.isTrusted) taken = e.defaultPrevented; });
   const fire = (type: string, target: Element) => target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: at.x, clientY: at.y, dataTransfer: data }));

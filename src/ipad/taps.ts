@@ -1,7 +1,7 @@
 // Touch rules for the track list and menus. Everything here is capture-phase on window, ahead of React.
 let touch = false, lastTap = { t: 0, row: null as Element | null };
 export function installTapRules(): void {
-  window.addEventListener("pointerdown", (e) => { if (e.isTrusted) touch = e.pointerType === "touch"; }, true);
+  window.addEventListener("pointerdown", (e) => { if (e.isTrusted) touch = e.pointerType !== "mouse"; }, true);
   // A trackpad really hovers. The mouse events a finger fakes come without a pointermove of their own.
   window.addEventListener("pointermove", (e) => { if (e.isTrusted && e.pointerType === "mouse") touch = false; }, true);
   // A finger has no hover: the mouseover it fakes would open a submenu that the click then closes.
