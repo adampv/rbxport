@@ -121,7 +121,17 @@ taught is in the tests in `half_done_tests.rs` and `crates/rbl-export/tests/afte
 **On a Mac.** `crates/rbl-stickcheck/tests/pulled_stick.rs` does it with Apple's real driver. One of GitHub's Macs saves
 to a FAT32 disk image, and the test copies that image again and again while the save runs. Each copy is a pulled stick:
 it is plugged in, repaired, saved to once more and checked (`ipad-stick.yml`). An early run found the files that had
-lost both names. No run with the finished code has ended yet.
+lost both names. The last run, with the finished code, had time for 20 copies, 15 of them from the swap:
+
+- 19 came back whole. The app would have refused 6 of them without the list of both versions. In 3 a file had lost its
+  name: the app said which one and put the previous library back, and the next save wrote the new one.
+- The Mac did not open the twentieth, although it had opened an exact copy of it a moment before. It was stuck for nine
+  minutes just then, so this points to the machine and not to the stick, but it is not proven. The test now asks the Mac
+  several times, and prints what Apple's own check finds if it still says no.
+
+The run before that had the code without its last small fix. Every copy in it came back, but GitHub lost the log that
+says how many there were. There is no result with the changed test yet, because GitHub paused the fork's jobs in the
+middle of it ([building.md](building.md#when-github-does-not-run-the-jobs)).
 
 ## What this does not prove
 
