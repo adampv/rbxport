@@ -1,4 +1,5 @@
 //! iPad stand-in for `menu.rs`: same commands, no native menu bar behind them.
+#![allow(clippy::needless_pass_by_value, clippy::implicit_hasher, reason = "the page's arguments, in the shape upstream's commands have")]
 use std::collections::HashMap;
 use tauri::{AppHandle, Emitter, Runtime};
 

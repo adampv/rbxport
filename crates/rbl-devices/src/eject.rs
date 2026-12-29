@@ -338,7 +338,10 @@ fn veto_message(veto_type: i32, name: &str) -> String {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+#[cfg(target_os = "ios")]
+fn platform_eject(path: &Path) -> io::Result<()> { super::ipad::let_go(path) }
+
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "linux", windows)))]
 fn platform_eject(_: &Path) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,

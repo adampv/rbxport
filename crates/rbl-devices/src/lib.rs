@@ -83,7 +83,7 @@ pub fn list() -> Vec<Device> {
 }
 
 /// The drives picked on an iPad, where an app may not list the disks itself.
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", test))]
 pub mod ipad;
 #[cfg(target_os = "ios")]
 use ipad::devices_from;

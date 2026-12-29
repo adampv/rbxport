@@ -1,5 +1,15 @@
 //! Everything the iPad build adds to the shell. Desktop builds never compile it.
 pub mod compat;
+mod copies;
+pub mod dialogs;
+mod files;
+mod parents;
+mod places;
+
+/// Runs once, before the library is opened.
+pub fn start(app: &tauri::AppHandle) {
+    dialogs::start(app);
+}
 
 // Rubber Band calculates with Apple's Accelerate library. Its build script asks for that on a Mac only.
 #[cfg(target_os = "ios")]

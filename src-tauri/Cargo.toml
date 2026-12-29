@@ -125,6 +125,20 @@ libc = "0.2"
 # activation lease (`rx3_link.rs`).
 midir = "0.11"
 
+# The iPad: Apple's dialogs for files, and the permissions that come with them (`mobile/files.rs`).
+[target.'cfg(target_os = "ios")'.dependencies]
+libc = "0.2"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = [
+  "std", "NSArray", "NSCalendar", "NSData", "NSDate", "NSDateFormatter", "NSError", "NSFormatter", "NSLocale", "NSString", "NSTimeZone", "NSURL",
+] }
+objc2-ui-kit = { version = "0.3", default-features = false, features = [
+  "std", "block2", "objc2-uniform-type-identifiers", "NSLayoutAnchor", "NSLayoutConstraint", "UIDocumentPickerViewController", "UILayoutGuide",
+  "UIResponder", "UIView", "UIViewController", "UIViewLayoutRegion",
+] }
+objc2-uniform-type-identifiers = { version = "0.3", default-features = false, features = ["std", "UTCoreTypes", "UTType"] }
+rustix = { version = "1", features = ["fs"] }
+
 # Inspect the actual AppKit key equivalents in the existing main-thread menu test.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSMenu", "NSMenuItem"] }

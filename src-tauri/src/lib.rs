@@ -531,6 +531,8 @@ pub fn run() {
             // AppleScript: the bridge to the window, and on macOS the
             // scriptable classes, before any Apple Event can arrive.
             crate::scripting::install(app.handle());
+            #[cfg(mobile)]
+            mobile::start(app.handle());
             spawn_library_load(app.handle().clone());
             // Join the network on start: a passive watcher that hears every
             // player and mixer and reports them, so the shell can offer LINK
@@ -596,6 +598,12 @@ pub fn run() {
             });
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(mobile)]
+            mobile::dialogs::ipad_choose,
+            #[cfg(mobile)]
+            mobile::dialogs::ipad_new_file,
+            #[cfg(mobile)]
+            mobile::dialogs::ipad_hand_over,
             browse_settings::rekordbox_browse_settings,
             browse_settings::rekordbox_view_colours,
             browse_settings::set_hot_cue_colour,

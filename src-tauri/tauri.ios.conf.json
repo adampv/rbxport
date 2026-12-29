@@ -14,7 +14,7 @@
     "createUpdaterArtifacts": false,
     "iOS": {
       "minimumSystemVersion": "16.4",
-      "frameworks": ["Accelerate", "AudioToolbox", "AVFAudio"]
+      "frameworks": ["Accelerate", "AudioToolbox", "AVFAudio", "UniformTypeIdentifiers"]
     }
   },
   "plugins": { "updater": null }

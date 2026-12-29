@@ -155,7 +155,13 @@ fn platform_mounts() -> Vec<PathBuf> {
         .collect()
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+/// The drives the person has picked and that are plugged in.
+#[cfg(target_os = "ios")]
+fn platform_mounts() -> Vec<PathBuf> {
+    super::ipad::drives().into_iter().map(|device| device.mount_point).collect()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "linux", windows)))]
 fn platform_mounts() -> Vec<PathBuf> {
     Vec::new()
 }

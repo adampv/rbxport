@@ -18,6 +18,7 @@ import sys
 CLIENT, TYPES = "src/ipc/client.ts", "src/ipc/types.ts"
 TABLE, PREFS = "src/views/browser/TrackTable.tsx", "src/lib/preferences.ts"
 PLAYER, TREE = "src/views/player/Player.module.css", "src/views/tree/TreeView.module.css"
+SYNC = "src/views/sync/SyncManager"
 SHELL = "src-tauri/src/lib.rs"
 
 # What it is, where upstream keeps it, how to recognise it, and the names.
@@ -25,16 +26,19 @@ RELIED_ON = [
     ("client function", CLIENT, r"export (async )?function {}\b", "nativeTrackDragging setHistoryMenu getBackend"),
     ("shortcut function", "src/lib/shortcuts.ts", r"export function {}\b", "menuAccelerator"),
     ("backend method", TYPES, r"^  {}\(", "openPreferences openSyncWindow openReportWindow openLogWindow"
-     " openMissingFiles closeWindow onMenu setMenuLabels setMenuEnabled checkForUpdate appVersion"),
+     " openMissingFiles closeWindow onMenu setMenuLabels setMenuEnabled checkForUpdate appVersion tell"
+     " exportLoopWav exportPlaylistFile exportXml saveLogText"),
     ("menu command", "src-tauri/src/menu.rs", r'"{}"', "import import-folder import-xml missing duplicates export-xml"
      " undo redo info sub layout-one layout-two layout-simple layout-browser settings locate-loaded"),
     ("setting", PREFS, r"\b{}\b", "browseFontSize browseLineSpace treeLineSpace protectLibrary doubleClickToEdit"
      " hideItunes rbl\\.preferences"),
     ("style", PLAYER, r"\.{}\b", "padDelete padCluster player"),
     ("style", TREE, r"\.{}\b", "ejectButton"),
+    ("style", SYNC + ".module.css", r"\.{}\b", "column list empty formatButton"),
     ("style setting", "src", r"{}:", "--s-menu-row-h --s-player-right-w --s-pad-tab-w"),
     ("label", "src", r'data-testid="{}"', "player-overview player-detail track-scroll"),
     ("page structure", TABLE, r"{}", 'role="radio" aria-selected data-col role="separator"'),
+    ("page structure", SYNC + ".tsx", r"{}", 'aria-label="Device" aria-label="Devices"'),
     ("page structure", "src/components", r"{}", 'role="menu"'),
     ("page structure", "index.html", r"{}", '/src/main\\.tsx name="viewport"'),
 ]

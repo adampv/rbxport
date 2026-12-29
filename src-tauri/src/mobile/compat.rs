@@ -20,7 +20,8 @@ impl<R: Runtime> AppMenuCompat for App<R> {
 
 pub struct NoMenuEvent;
 impl NoMenuEvent {
-    pub fn id(&self) -> &str { "" }
+    #[allow(clippy::unused_self, reason = "called as a method")]
+    pub fn id(&self) -> &'static str { "" }
 }
 pub trait BuilderCompat<R: Runtime>: Sized {
     fn on_menu_event<F: Fn(&AppHandle<R>, NoMenuEvent) + Send + Sync + 'static>(self, _f: F) -> Self { self }

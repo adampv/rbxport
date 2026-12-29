@@ -1,8 +1,12 @@
 // The Mac menu bar, drawn in the page. It sends the ids upstream's own menu sends.
 import type { Backend } from "../ipc/types";
+import { chooseDrive } from "./drives";
+
+/** What only the iPad has. Every other entry sends its id to upstream's page. */
+const OWN: Readonly<Record<string, () => void>> = { "ipad-drive": () => void chooseDrive() };
 
 const MENUS: Record<string, readonly (readonly [string, string])[]> = {
-  File: [["import", "Import Track"], ["import-folder", "Import Folder"], ["import-xml", "Import rekordbox xml"],
+  File: [["ipad-drive", "Choose USB Stick…"], ["import", "Import Track"], ["import-folder", "Import Folder"], ["import-xml", "Import rekordbox xml"],
     ["missing", "Display All Missing Files"], ["duplicates", "Display All Duplicated Files"], ["export-xml", "Export Collection in xml format"]],
   Edit: [["undo", "Undo"], ["redo", "Redo"]],
   View: [["info", "Information Window"], ["sub", "Sub-Browser Window"], ["layout-one", "1 Player"], ["layout-two", "2 Players"],
@@ -39,7 +43,7 @@ function open(anchor: HTMLElement) {
       const item = column.appendChild(document.createElement("button"));
       item.type = "button"; item.dataset.menuId = id; item.textContent = (id === "undo" ? history[0] : id === "redo" ? history[1] : null) ?? labels[name] ?? name;
       item.disabled = enabled.get(id) === false;
-      item.onclick = () => { sheet.remove(); listener?.(id); };
+      item.onclick = () => { sheet.remove(); const own = OWN[id]; if (own) own(); else listener?.(id); };
     }
   }
   sheet.style.top = `${anchor.getBoundingClientRect().bottom + 4}px`;

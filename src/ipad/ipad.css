@@ -11,6 +11,14 @@ html:root { --s-menu-row-h: 36px; }
 [data-ipad-menu] button { min-height: 44px; text-align: left; padding: 0 10px; font-size: 16px; color: #eee; background: none; border: 0; border-radius: 8px; }
 [data-ipad-menu] button:disabled { color: #666; }
 
+/* The button for sticks in the Sync Manager (drives.ts). It takes the place of "Connect a USB device, then click Refresh". */
+[data-ipad-drives] { padding: 12px; border-top: 1px solid var(--c-black); }
+[data-ipad-drives] button { width: 100%; min-height: 44px; font-size: 16px; color: #fff; background: #0a5fd0; border: 0; border-radius: 8px; }
+[data-ipad-drives] p { margin: 10px 0 0; font-size: 14px; line-height: 1.4; color: var(--c-text-dim); }
+.SyncManager-module__list[aria-label="Devices"] > .SyncManager-module__empty { display: none; }
+/* An app cannot format a drive on an iPad. */
+.SyncManager-module__formatButton { display: none !important; }
+
 /* touch.ts replays drags itself; keep the system's own drag from starting too (check on a device). */
 [draggable="true"] { -webkit-user-drag: none; }
 /* A finger scrubs the waveforms instead of scrolling them. */
