@@ -12,10 +12,11 @@ stick from an iPad has played on a real player, it asks for one that nobody need
 
 | What | What takes care of it | State |
 | --- | --- | --- |
-| A song is broken before it goes onto the stick: half a download, an empty file | `rbl-stickcheck songs` | In a terminal. Not in the app yet |
+| A song is broken before it goes onto the stick: half a download, an empty file | `rbl-stickcheck songs` | In a terminal. The app checks the songs of "Import Track" and names the broken ones, but not yet those in an imported folder |
 | A song or a library is damaged on the stick | `rbl-stickcheck stick`, after the stick was unplugged and plugged in again | In a terminal. The app has only upstream's setting "Verify all files (slower)". It is off at first. With it, the next save starts by comparing every file with the record of the last one. It stops if one differs, and repairs nothing |
 | A player does not take a song's format | `rbl-stickcheck` names the players. Upstream's setting "Maximum CDJ compatibility" converts most of these songs. It is off at first, and it copies a WAV above 48 kHz as it is | In the engine |
 | The stick is pulled out, or the app is closed, during a save | Upstream's journal, and `half_done.rs` in this fork. The next save to the same stick finishes or undoes the one that was cut off | In the engine. The Sync window says that such a stick needs recovery, but the app does not repair it by itself yet |
+| The iPad locks itself during a save, and iPadOS stops the app | `src-tauri/src/mobile/awake.rs` keeps the screen on until the save has ended | In the app. A person can still leave it |
 
 Upstream says "verified" once its two libraries agree with each other and with the files it has just written. It does
 not listen to the songs, and it copies a broken original as faithfully as a good one. See [the crate's
@@ -64,6 +65,11 @@ The rules are in `crates/rbl-core/src/durable/half_done.rs`, and `durable.rs` be
   stays.
 - **Files are swapped in another order:** new songs first, then the catalogs, removed songs last. A player finds a
   library that plays at far more moments, even if nobody repairs the stick.
+
+**The whole drive is flushed at the end.** Apple's FAT driver for iOS marks a stick as "in use" and takes that mark off
+only when the whole drive is flushed, not after a single file (`FATVolume.m`). A stick that keeps the mark is checked and
+repaired at the next plug-in, though nothing is wrong with it. So the iPad asks for that flush at the end of every save
+and when it lets go of a stick (`crates/rbl-core/src/durable/whole_drive.rs`).
 
 The record is written by the save itself. A save that the official app began has none, and is recovered as well as the
 official app does it, no better, but for the folders. The other way round, the official app can give up on a stick that
@@ -172,13 +178,13 @@ middle of it ([building.md](building.md#when-github-does-not-run-the-jobs)).
 3. Keep a note on the iPad from just before the swap until after the last flush, so that the app can say "this stick is
    not finished, plug it in again" even after it was closed.
 4. Show "Do not unplug" with progress until the export call has returned, then "Safe to unplug".
-5. Keep the screen on and ask for time in the background during a save.
+5. Ask for time in the background during a save.
 6. After every repair, compare the size of every song with the export's record. Upstream only looks whether it exists.
 7. Undo a change that a player did not finish. SQLite leaves a filled `exportLibrary.db-journal` beside the library
    then, and the app stops with "The device has a rollback journal". Until it can, put the stick back into that player,
    or open it in rekordbox.
-8. Run the song check at import, and the stick check after the save and once more after the stick was plugged in again.
-   Only that last one may say "Ready".
+8. Run the song check for an imported folder, too, and the stick check after the save and once more after the stick was
+   plugged in again. Only that last one may say "Ready".
 
 ## Before a gig
 

@@ -25,12 +25,15 @@ what lets every new rbxport release be merged in.
 | Piece | Where |
 | --- | --- |
 | Touch, menu button and iPad sizes | `src/ipad/`, `vite.ipad.config.ts` |
+| Choosing sticks, folders and songs in Apple's dialog | `src-tauri/src/mobile/` |
+| "Test This iPad": tries what no document says | `src/ipad/trial.ts`, `src-tauri/src/mobile/trial.rs` |
 | Starting without desktop windows and menus | `src-tauri/src/mobile/`, `src-tauri/tauri.ios.conf.json` |
 | Finding songs again after an app update | `crates/rbl-db/src/app_folder.rs` |
 | The list of picked USB drives | `crates/rbl-devices/src/ipad.rs` |
 | Repair of a stick that was pulled out during a save | `crates/rbl-core/src/durable/half_done.rs` |
 | Check of a finished stick: will every song on it play? Also runs on a computer today | `crates/rbl-stickcheck/` |
 | A stand-in player, to try PRO DJ LINK without one | `crates/rbl-link/examples/link_standin.rs` |
+| Two scripts that get a Mac ready and put the app on an iPad | `scripts/ipad-setup.sh`, `scripts/ipad-install.sh` |
 | Build on GitHub's Macs, with a start in a simulated iPad | `.github/workflows/ipad-build.yml` |
 | Daily look for a new upstream release, offered as a pull request with a report | `.github/workflows/ipad-update.yml` |
 
