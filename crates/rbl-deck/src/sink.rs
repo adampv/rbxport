@@ -270,7 +270,9 @@ fn serve(stream: &impl Transport, rendering: &AtomicBool, ask: &Receiver<Ask>, p
                 due = None;
                 probe.take();
                 rendering.store(true, Ordering::Release);
-                if !playing {
+                // iPadOS stops the stream itself when a call or another app takes the sound, and does not always say
+                // when it may go on. Starting one that runs does nothing.
+                if !playing || cfg!(target_os = "ios") {
                     playing = begin(stream);
                 }
             }
