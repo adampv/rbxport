@@ -23,7 +23,7 @@ mod work;
 use serde::Serialize;
 use std::{collections::BTreeMap, path::PathBuf};
 
-pub use folder::check_songs;
+pub use folder::{check_song, check_songs};
 pub use names::{fat_faults, NameFault};
 pub use players::{advice, judge, Playable, PLAYERS};
 pub use read::export_hash;

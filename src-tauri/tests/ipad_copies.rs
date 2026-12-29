@@ -36,7 +36,31 @@ fn picked_songs_go_into_the_music_folder_once_and_never_over_another_song() {
     std::fs::create_dir_all(documents.join("House/Deep")).unwrap();
     std::fs::write(documents.join("House/Deep/Track.wav"), b"deep").unwrap();
     assert_eq!(pick("Track.wav", b"deep"), Path::new("House/Deep/Track.wav"));
+    // One that the person has deleted in Files. It will be gone for good in some weeks.
+    std::fs::create_dir(documents.join(".Trash")).unwrap();
+    std::fs::write(documents.join(".Trash/Old.mp3"), b"old").unwrap();
+    assert_eq!(pick("Old.mp3", b"old"), Path::new("Music/Old.mp3"));
     assert!(copies::keep(&inbox.join("gone.mp3"), &documents).is_err());
+}
+
+#[test]
+fn a_song_that_was_cut_short_is_noticed() {
+    let place = tempfile::tempdir().unwrap();
+    // Three seconds.
+    let wav = [&b"RIFF"[..], &(36 + 264_600_u32).to_le_bytes(), b"WAVEfmt ", &16_u32.to_le_bytes(), &[1, 0, 1, 0], &44_100_u32.to_le_bytes(), &88_200_u32.to_le_bytes(),
+        &[2, 0, 16, 0], b"data", &264_600_u32.to_le_bytes(), &[1; 264_600]].concat();
+    let flac = include_bytes!("../../crates/rbl-audio/tests/fixtures/stereo-96k.flac");
+    let songs = [("whole.wav", &wav[..]), ("cut.wav", &wav[..100_000]), ("empty.mp3", b""), ("whole.FLAC", flac), ("cut.flac", &flac[..flac.len() * 2 / 3])].map(|(name, song)| {
+        let path = place.path().join(name);
+        std::fs::write(&path, song).unwrap();
+        path
+    });
+    let mut faults = copies::faults(&[&songs[..], &[place.path().join("nowhere.mp3")]].concat()).into_iter();
+    assert!(faults.next().unwrap().starts_with("cut.wav: Cut off: only 0:01 of 0:03"));
+    assert!(faults.next().unwrap().starts_with("empty.mp3: Empty"));
+    assert!(faults.next().unwrap().starts_with("cut.flac: "));
+    assert_eq!(faults.next(), None);
+    assert_eq!(copies::faults(&[]), Vec::<String>::new());
 }
 
 #[test]

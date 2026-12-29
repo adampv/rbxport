@@ -1,10 +1,11 @@
 //! What the page can ask for: a stick, folders, songs, a place to keep a file. And the step at the start of the app that
 //! opens the places of last time again.
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock, PoisonError};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewWindow};
 
 use super::files::{choose, describe, hand_over, pick, Apple, Wanted};
@@ -13,7 +14,7 @@ use super::{copies, parents};
 use crate::commands::blocking;
 use crate::error::{AppError, AppResult, ErrorKind};
 
-/// How long the start of the app waits for folders of songs outside the app. iPadOS ends an app that starts too slowly.
+/// How long the start of the app waits for folders of songs. iPadOS ends an app that starts too slowly.
 const PATIENCE: Duration = Duration::from_secs(3);
 
 pub(super) struct Doors {
@@ -22,8 +23,6 @@ pub(super) struct Doors {
 }
 
 static DOORS: OnceLock<Doors> = OnceLock::new();
-/// Why the last drive was not taken, with all that iPadOS says about it. For the report of `test_screen.rs`.
-pub(super) static REFUSED: Mutex<Option<String>> = Mutex::new(None);
 
 pub(super) fn doors() -> AppResult<&'static Doors> { DOORS.get().ok_or_else(|| AppError::internal("the app's own folder is not known")) }
 
@@ -35,7 +34,8 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
     if !parents::help_sqlite() { tracing::warn!("databases on a stick open only if iPadOS shows the folders above it"); }
     copies::forget_all(&std::env::temp_dir());
     let file = app.path().app_data_dir().unwrap_or_else(|_| home.join("Library/Application Support")).join("places.json");
-    let doors = DOORS.get_or_init(|| Doors { places: Places::new(Apple { home: home.clone() }, home.clone(), file), documents: home.join("Documents") });
+    let documents = home.join("Documents");
+    let doors = DOORS.get_or_init(|| Doors { places: Places::new(Apple { home: home.clone() }, home, file), documents });
     let (done, opened) = std::sync::mpsc::channel();
     let wait = doors.places.has_folders();
     std::thread::spawn(move || { doors.places.reopen(); let _ = done.send(()); });
@@ -44,7 +44,16 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
 }
 
 impl rbl_devices::ipad::Source for Doors {
-    fn drives(&self) -> Vec<rbl_devices::Device> { self.places.drives() }
+    fn drives(&self) -> Vec<rbl_devices::Device> {
+        static LOOKING: AtomicBool = AtomicBool::new(false);
+        if self.places.has_folders() && !LOOKING.swap(true, Relaxed) {
+            std::thread::spawn(|| {
+                if let Ok(doors) = doors() { doors.places.folders_at(Instant::now()); }
+                LOOKING.store(false, Relaxed);
+            });
+        }
+        self.places.drives()
+    }
     fn let_go(&self, root: &Path) { self.places.let_go(root); }
 }
 
@@ -61,9 +70,17 @@ pub enum Kind {
     File,
 }
 
-/// Shows Apple's dialog and gives the paths of what was chosen. Empty when the person cancelled.
+/// What the person chose. Nothing when they cancelled.
+#[derive(Serialize)]
+pub struct Chosen {
+    paths: Vec<String>,
+    /// Songs that a player would trip over, and why.
+    faults: Vec<String>,
+}
+
+/// Shows Apple's dialog.
 #[tauri::command]
-pub async fn ipad_choose(window: WebviewWindow, kind: Kind, several: bool, endings: Vec<String>) -> AppResult<Vec<String>> {
+pub async fn ipad_choose(window: WebviewWindow, kind: Kind, several: bool, endings: Vec<String>) -> AppResult<Chosen> {
     blocking("ipad_choose", move || {
         let doors = doors()?;
         let in_place = matches!(kind, Kind::Drive | Kind::Folder);
@@ -71,20 +88,18 @@ pub async fn ipad_choose(window: WebviewWindow, kind: Kind, several: bool, endin
         for url in choose(&window, if in_place { Wanted::Folders } else { Wanted::Copies(endings) }, several) {
             let pick = pick(&url).ok_or_else(|| wrong("The app cannot use this place, because iPadOS gives it no path."))?;
             let facts = if matches!(kind, Kind::Drive) { describe(&pick.path) } else { Vec::new() };
-            let path = match kind {
-                Kind::Drive | Kind::Folder => doors.places.take(pick, matches!(kind, Kind::Drive)).map_err(|text| {
-                    *REFUSED.lock().unwrap_or_else(PoisonError::into_inner) = Some(format!("{text} {}", facts.join("; ")));
-                    wrong(text)
-                })?,
+            paths.push(match kind {
+                // While this is a test version, a refusal comes with all that iPadOS says about the drive.
+                Kind::Drive | Kind::Folder => doors.places.take(pick, matches!(kind, Kind::Drive)).map_err(|text| wrong(text).with_detail(facts.join("; ")))?,
                 Kind::Song => copies::keep(&pick.path, &doors.documents)
                     .map_err(|error| wrong("A song could not be copied into the app.").with_detail(error.to_string()))?,
                 Kind::File => pick.path,
-            };
-            paths.push(path);
+            });
         }
         // The lists of drives ask again on this.
         if in_place && !paths.is_empty() { let _ = window.emit("devices:changed", ()); }
-        Ok(paths.into_iter().map(|path| path.to_string_lossy().into_owned()).collect())
+        let faults = if matches!(kind, Kind::Song) { copies::faults(&paths) } else { Vec::new() };
+        Ok(Chosen { paths: paths.into_iter().map(|path| path.to_string_lossy().into_owned()).collect(), faults })
     }).await
 }
 

@@ -6,6 +6,7 @@
 use std::ffi::OsStr;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 /// How deep the app's folder is searched for a song that is already there.
 const DEPTH: usize = 8;
@@ -34,10 +35,40 @@ pub fn keep(copy: &Path, documents: &Path) -> io::Result<PathBuf> {
     Ok(kept)
 }
 
+/// Which of these songs a player would trip over, and why. iPadOS makes the copies that the app gets, and one that was cut
+/// short looks like any other.
+pub fn faults(songs: &[PathBuf]) -> Vec<String> {
+    let next = AtomicUsize::new(0);
+    let look = || {
+        let mut found = Vec::new();
+        while let Some((at, song)) = { let at = next.fetch_add(1, Relaxed); songs.get(at).map(|song| (at, song)) } {
+            let name = song.file_name().unwrap_or_default().to_string_lossy();
+            found.extend(fault(song).map(|why| (at, format!("{name}: {why}"))));
+        }
+        found
+    };
+    let mut found: Vec<_> = std::thread::scope(|all| {
+        let workers: Vec<_> = (0..4).map(|_| all.spawn(look)).collect();
+        workers.into_iter().filter_map(|worker| worker.join().ok()).flatten().collect()
+    });
+    found.sort_unstable();
+    found.into_iter().map(|(_, text)| text).collect()
+}
+
+fn fault(song: &Path) -> Option<String> {
+    // The others say in their headers how long they are. Of a FLAC, only its sound tells how much is there.
+    let decode = song.extension().is_some_and(|ending| ending.eq_ignore_ascii_case("flac"));
+    let options = rbl_stickcheck::Options { from_drive: false, decode, ..Default::default() };
+    let checked = rbl_stickcheck::check_song(song, &options).ok()?;
+    checked.faults.into_iter().find(|fault| fault.level == rbl_stickcheck::Level::Error).map(|fault| fault.text)
+}
+
 fn twin(copy: &Path, name: &OsStr, size: u64, folder: &Path, depth: usize) -> Option<PathBuf> {
     let mut folders = Vec::new();
     for entry in std::fs::read_dir(folder).ok()?.flatten() {
         let Ok(kind) = entry.file_type() else { continue };
+        // What the person deletes in Files lies in `.Trash` for a while, and is gone for good later.
+        if entry.file_name().to_string_lossy().starts_with('.') { continue; }
         if kind.is_dir() { folders.push(entry.path()); }
         else if kind.is_file() && entry.file_name() == name && entry.metadata().is_ok_and(|found| found.len() == size)
             && same_content(copy, &entry.path()).unwrap_or(false) { return Some(entry.path()); }

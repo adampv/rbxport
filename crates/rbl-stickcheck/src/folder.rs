@@ -68,6 +68,14 @@ fn walk(root: &Path, report: &mut Report) -> Vec<Found> {
     found
 }
 
+/// Reads one song and says what is wrong with it.
+///
+/// # Errors
+/// When the file cannot be read to its end.
+pub fn check_song(path: &Path, options: &Options<'_>) -> io::Result<Song> {
+    Reader::new(options).song(path)?.inspect(&extension(&path.to_string_lossy()), options.decode)
+}
+
 /// Reads every song in a folder and says which ones are not worth exporting.
 /// `progress` is told after each song and may answer `false` to stop.
 #[must_use]

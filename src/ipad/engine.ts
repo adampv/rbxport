@@ -3,9 +3,12 @@ import { tauriInvoke } from "../ipc/invoke";
 
 export type ChooseKind = "drive" | "folder" | "song" | "file";
 
-/** Shows Apple's dialog. The paths of what the person chose, or none when they cancelled. */
-export async function choose(kind: ChooseKind, several = false, endings: readonly string[] = []): Promise<string[]> {
-  return (await tauriInvoke())<string[]>("ipad_choose", { kind, several, endings: [...endings] });
+/** What the person chose, and nothing when they cancelled. `faults` names the songs that a player would trip over. */
+export interface Chosen { paths: string[]; faults: string[] }
+
+/** Shows Apple's dialog. */
+export async function choose(kind: ChooseKind, several = false, endings: readonly string[] = []): Promise<Chosen> {
+  return (await tauriInvoke())<Chosen>("ipad_choose", { kind, several, endings: [...endings] });
 }
 
 /** Where to write a file that the person will keep. */

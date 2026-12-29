@@ -18,8 +18,10 @@ use serde::{Deserialize, Serialize};
 
 /// How long a place that is gone is left alone before its bookmark is tried again.
 const PAUSE: Duration = Duration::from_secs(8);
-/// iPadOS limits how many permissions an app can hold at a time.
-const MOST: usize = 20;
+/// iPadOS has room for only so many permissions, and Apple does not say for how many. A folder counts once, with all that
+/// is in it.
+const MOST_DRIVES: usize = 20;
+const MOST_FOLDERS: usize = 100;
 /// The folder in which iPadOS shows sticks and other drives, one folder with a long number for each.
 pub const SERVICE: &str = "com.apple.filesystems.userfsd";
 
@@ -117,7 +119,7 @@ fn starts_at(folder: &Path, drive: &Drive) -> bool { plain(folder) == plain(&dri
 fn of_service(folder: &Path) -> bool { folder.parent().and_then(Path::file_name).is_some_and(|service| service == SERVICE) }
 
 /// `/var` is a second name of `/private/var`, and iPadOS uses both.
-fn plain(path: &Path) -> PathBuf {
+pub(super) fn plain(path: &Path) -> PathBuf {
     path.strip_prefix("/private").map_or_else(|_| path.to_owned(), |rest| Path::new("/").join(rest))
 }
 
@@ -142,6 +144,10 @@ struct Place<A> {
     tried: Option<Instant>,
 }
 
+impl<A> Place<A> {
+    fn is_drive(&self) -> bool { self.kept.medium.is_some() }
+}
+
 pub struct Places<S: System> {
     system: S,
     /// The app's own folder. It needs no permission.
@@ -164,18 +170,20 @@ impl<S: System> Places<S> {
 
     /// Whether any folder of songs is kept. The library should wait for those.
     pub fn has_folders(&self) -> bool {
-        self.list().iter().any(|place| place.kept.medium.is_none())
+        self.list().iter().any(|place| !place.is_drive())
     }
 
-    /// Asks for all permissions again, once at the start of the app. Folders come first: they hold songs.
+    /// Asks for all permissions again, once at the start of the app.
     pub fn reopen(&self) {
         let now = Instant::now();
-        let mut bookmarks: Vec<_> = self.list().iter_mut().map(|place| {
+        let (drives, folders): (Vec<_>, Vec<_>) = self.list().iter_mut().map(|place| {
             place.tried = Some(now);
-            (place.kept.medium.is_some(), place.kept.bookmark.clone())
-        }).collect();
-        bookmarks.sort_by_key(|(drive, _)| *drive);
-        for (_, bookmark) in bookmarks { self.follow(&bookmark); }
+            (place.is_drive(), place.kept.bookmark.clone())
+        }).partition(|(drive, _)| *drive);
+        // A folder can be on a server that is gone, and that takes long to find out. The drives do not wait for it.
+        std::thread::scope(|scope| for bookmarks in [drives, folders] {
+            scope.spawn(move || for (_, bookmark) in bookmarks { self.follow(&bookmark); });
+        });
     }
 
     /// Takes in what the person picked, and says under which path the app can use it. With `drive`, only a stick or
@@ -196,15 +204,20 @@ impl<S: System> Places<S> {
             // A drive picked as a folder of songs is a drive all the same.
             medium: facts.filter(|_| refused.is_none()).map(|facts| facts.medium()),
         };
+        let folder = kept.medium.is_none();
         let mut list = self.list();
-        // The old permission ends only after the new one has begun, so nothing that is being read is cut off.
-        let old = take_out(&mut list, |place| place.kept.path == path);
-        list.push(Place { kept, access: Some(pick.access), here: true, resting: false, tried: None });
-        while list.len() > MOST {
-            // A folder of songs goes last.
-            let gone = list.iter().position(|place| !place.here && place.kept.medium.is_some()).or_else(|| list.iter().position(|place| !place.here));
-            list.remove(gone.unwrap_or(0));
+        // The old permission ends only after the new one has begun, so nothing that is being read is cut off. A folder also
+        // stands for the ones in it.
+        let inside = |place: &Place<S::Access>| folder && !place.is_drive() && plain(&place.kept.path).starts_with(plain(&path));
+        let mut old = take_out(&mut list, |place| place.kept.path == path || inside(place));
+        if list.iter().filter(|place| place.is_drive() != folder).count() >= if folder { MOST_FOLDERS } else { MOST_DRIVES } {
+            // One that is away makes room. One that is there stays: a song in it may be playing, or on its way to a stick.
+            let Some(away) = list.iter().position(|place| place.is_drive() != folder && !place.here) else {
+                return Err("The app cannot keep more places than it has now. Choose the folder that all your folders of songs are in: it counts as one.".into());
+            };
+            old.push(list.remove(away));
         }
+        list.push(Place { kept, access: Some(pick.access), here: true, resting: false, tried: None });
         self.keep(&list);
         drop(list);
         drop(old);
@@ -221,31 +234,46 @@ impl<S: System> Places<S> {
 
     /// [`Self::drives`], at a time that a test can choose.
     pub fn drives_at(&self, now: Instant) -> Vec<Device> {
-        let lost = {
-            let mut list = self.list();
-            for place in list.iter_mut() {
-                place.here = place.access.is_some() && self.is_here(&place.kept);
-                place.resting &= place.here;
-            }
-            // One at a time, and not often: iPadOS can take a moment for it, and the answer for a stick at home is no.
-            list.iter_mut()
-                .filter(|place| !place.here && place.tried.is_none_or(|tried| now.saturating_duration_since(tried) >= PAUSE))
-                .min_by_key(|place| place.tried)
-                .map(|place| { place.tried = Some(now); place.kept.bookmark.clone() })
-        };
-        if let Some(bookmark) = lost { self.follow(&bookmark); }
-        self.list().iter().filter(|place| place.here && !place.resting && place.kept.medium.is_some()).filter_map(|place| {
-            let facts = self.system.drive(&place.kept.path)?;
+        self.look(now, true);
+        let there: Vec<_> = self.list().iter().filter(|place| place.here && !place.resting && place.is_drive()).map(|place| place.kept.clone()).collect();
+        there.into_iter().filter_map(|kept| {
+            let facts = self.system.drive(&kept.path)?;
             Some(Device {
-                name: if place.kept.name.is_empty() { "USB drive".into() } else { place.kept.name.clone() },
-                mount_point: place.kept.path.clone(),
+                name: if kept.name.is_empty() { "USB drive".into() } else { kept.name },
                 total_bytes: facts.bytes(),
                 free_bytes: facts.free_pieces.saturating_mul(facts.piece),
                 file_system: facts.format_name(),
                 removable: true,
-                volume_id: rbl_devices::volume_id(&place.kept.path),
+                volume_id: rbl_devices::volume_id(&kept.path),
+                mount_point: kept.path,
             })
         }).collect()
+    }
+
+    /// Finds folders of songs again that were away. Not a part of [`Self::drives`], because a server that is gone may
+    /// answer after a minute, and no stick should wait for that.
+    pub fn folders_at(&self, now: Instant) { self.look(now, false); }
+
+    /// Sees which drives, or which folders, are still there, and looks for one that is not.
+    fn look(&self, now: Instant, drives: bool) {
+        // The list is free while iPadOS answers.
+        let asked: Vec<_> = self.list().iter().filter(|place| place.is_drive() == drives && place.access.is_some()).map(|place| place.kept.clone()).collect();
+        let answers: Vec<_> = asked.into_iter().map(|kept| (self.is_here(&kept), kept)).collect();
+        let lost = {
+            let mut list = self.list();
+            for place in list.iter_mut() {
+                // One that was picked again in the meantime is another one.
+                let Some((here, _)) = answers.iter().find(|(_, kept)| *kept == place.kept) else { continue };
+                place.here = *here;
+                place.resting &= here;
+            }
+            // One at a time, and not often: iPadOS can take a moment for it, and the answer for a stick at home is no.
+            list.iter_mut()
+                .filter(|place| place.is_drive() == drives && !place.here && place.tried.is_none_or(|tried| now.saturating_duration_since(tried) >= PAUSE))
+                .min_by_key(|place| place.tried)
+                .map(|place| { place.tried = Some(now); place.kept.bookmark.clone() })
+        };
+        if let Some(bookmark) = lost { self.follow(&bookmark); }
     }
 
     /// Does not list a drive any more, until it was away or is picked again.
@@ -266,16 +294,19 @@ impl<S: System> Places<S> {
         let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(bookmark) else { return };
         if bytes.is_empty() { return; }
         let Some(pick) = self.system.find(&bytes) else { return };
+        let known = |list: &[Place<S::Access>]| list.iter().position(|place| place.kept.bookmark == bookmark);
+        let Some(before) = ({ let list = self.list(); known(&list).map(|at| list[at].kept.clone()) }) else { return };
+        let mut now = Kept { path: pick.path, ..before.clone() };
+        if let Some(name) = pick.name.filter(|name| !name.is_empty()) { now.name = name; }
+        if let Some(fresh) = pick.bookmark { now.bookmark = base64::engine::general_purpose::STANDARD.encode(fresh); }
+        let here = self.is_here(&now);
         let mut list = self.list();
         // Picked again or pushed out of the list in the meantime.
-        let Some(place) = list.iter_mut().find(|place| place.kept.bookmark == bookmark) else { return };
-        let before = place.kept.clone();
-        place.kept.path = pick.path;
-        if let Some(name) = pick.name.filter(|name| !name.is_empty()) { place.kept.name = name; }
-        if let Some(fresh) = pick.bookmark { place.kept.bookmark = base64::engine::general_purpose::STANDARD.encode(fresh); }
-        place.here = self.is_here(&place.kept);
+        let Some(at) = known(&list) else { return };
+        let place = &mut list[at];
+        place.kept = now.clone();
+        place.here = here;
         let old = place.access.replace(pick.access);
-        let now = place.kept.clone();
         // Two bookmarks can lead to one place, when a drive was picked again under another path.
         let twins = take_out(&mut list, |place| place.kept.path == now.path && place.kept.bookmark != now.bookmark);
         if before != now || !twins.is_empty() { self.keep(&list); }

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Sender};
 use std::time::Duration;
 
-use objc2::rc::Retained;
+use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
 use objc2_foundation::{
@@ -20,7 +20,7 @@ use objc2_ui_kit::{UIDocumentPickerDelegate, UIDocumentPickerViewController, UIM
 use objc2_uniform_type_identifiers::{UTType, UTTypeFolder, UTTypeItem};
 use tauri::WebviewWindow;
 
-use super::places::{Drive, Pick, System};
+use super::places::{plain, Drive, Pick, System};
 
 /// The permission to use a place outside the app's folder. It ends when this is dropped.
 pub struct Scope(Retained<NSURL>);
@@ -49,16 +49,19 @@ impl System for Apple {
     type Access = Option<Scope>;
 
     fn find(&self, bookmark: &[u8]) -> Option<Pick<Self::Access>> {
-        let data = NSData::with_bytes(bookmark);
-        // Apple describes two ways to get the permission back. The second is for the case that the first gives none.
-        let quiet = NSURLBookmarkResolutionOptions::WithoutUI;
-        [quiet | NSURLBookmarkResolutionOptions::WithoutImplicitStartAccessing, quiet].into_iter().find_map(|options| {
-            let mut stale = Bool::NO;
-            // SAFETY: `stale` outlives the call.
-            let url = unsafe { NSURL::URLByResolvingBookmarkData_options_relativeToURL_bookmarkDataIsStale_error(&data, options, None, &raw mut stale) }.ok()?;
-            let mut pick = pick(&url).filter(|pick| self.opens(&pick.path))?;
-            if !stale.as_bool() { pick.bookmark = None; }
-            Some(pick)
+        // The thread that asks for a missing stick runs as long as the app, and Apple's leftovers would pile up on it.
+        autoreleasepool(|_| {
+            let data = NSData::with_bytes(bookmark);
+            // Apple describes two ways to get the permission back. The second is for the case that the first gives none.
+            let quiet = NSURLBookmarkResolutionOptions::WithoutUI;
+            [quiet | NSURLBookmarkResolutionOptions::WithoutImplicitStartAccessing, quiet].into_iter().find_map(|options| {
+                let mut stale = Bool::NO;
+                // SAFETY: `stale` outlives the call.
+                let url = unsafe { NSURL::URLByResolvingBookmarkData_options_relativeToURL_bookmarkDataIsStale_error(&data, options, None, &raw mut stale) }.ok()?;
+                let mut pick = pick(&url).filter(|pick| self.opens(&pick.path))?;
+                if !stale.as_bool() { pick.bookmark = None; }
+                Some(pick)
+            })
         })
     }
 
@@ -100,14 +103,11 @@ fn value(url: &NSURL, key: &NSURLResourceKey) -> Option<Retained<AnyObject>> {
 pub fn describe(folder: &Path) -> Vec<String> {
     let mut lines = vec![match rustix::fs::statfs(folder) {
         Err(error) => format!("the system says nothing about the drive: {error}"),
-        Ok(facts) => {
-            let start = folder.as_os_str().as_encoded_bytes();
-            format!(
-                "the system calls its format \"{}\", type {}, flags {:#x}, {:.1} GB, pieces of {} bytes, starts {}",
-                word(&facts.f_fstypename), facts.f_fssubtype, facts.f_flags, facts.f_blocks as f64 * f64::from(facts.f_bsize) / 1e9, facts.f_bsize,
-                if word(&facts.f_mntonname).as_bytes() == start { "at the chosen folder" } else { "at another folder" },
-            )
-        }
+        Ok(facts) => format!(
+            "the system calls its format \"{}\", type {}, flags {:#x}, {:.1} GB, pieces of {} bytes, starts at {}",
+            word(&facts.f_fstypename), facts.f_fssubtype, facts.f_flags, facts.f_blocks as f64 * f64::from(facts.f_bsize) / 1e9, facts.f_bsize,
+            if plain(Path::new(&word(&facts.f_mntonname))) == plain(folder) { "the chosen folder" } else { "another folder" },
+        ),
     }];
     let Some(url) = NSURL::from_directory_path(folder) else { return lines };
     // SAFETY: names that Foundation defines.

@@ -31,6 +31,9 @@ struct World {
     /// this drive.
     leaves_folder: Vec<PathBuf>,
     behind: Option<Drive>,
+    /// A folder on a server that is gone. Every question about it takes long.
+    dead: Option<String>,
+    waiting: usize,
 }
 
 #[derive(Clone, Default)]
@@ -70,12 +73,26 @@ impl Fake {
     }
     fn held(&self) -> usize { self.0.lock().unwrap().held.len() }
     fn asked(&self) -> Vec<String> { std::mem::take(&mut self.0.lock().unwrap().asked) }
+    /// Until the server is back, or for two seconds.
+    fn wait_for(&self, medium: &str) {
+        if self.0.lock().unwrap().dead.as_deref() != Some(medium) { return; }
+        self.0.lock().unwrap().waiting += 1;
+        for _ in 0..200 {
+            std::thread::sleep(Duration::from_millis(10));
+            if self.0.lock().unwrap().dead.is_none() { break; }
+        }
+        self.0.lock().unwrap().waiting -= 1;
+    }
+    fn wait_until_someone_waits(&self) {
+        while self.0.lock().unwrap().waiting == 0 { std::thread::sleep(Duration::from_millis(1)); }
+    }
 }
 
 impl System for Fake {
     type Access = Held;
     fn find(&self, bookmark: &[u8]) -> Option<Pick<Held>> {
         let medium = String::from_utf8(bookmark.to_vec()).unwrap().trim_end_matches('+').to_owned();
+        self.wait_for(&medium);
         let (path, renews) = {
             let mut world = self.0.lock().unwrap();
             world.asked.push(medium.clone());
@@ -86,6 +103,8 @@ impl System for Fake {
         Some(Pick { path, name: None, bookmark: renews.then(|| [bookmark, b"+"].concat()), access: self.hold(&medium) })
     }
     fn opens(&self, folder: &Path) -> bool {
+        let here = self.0.lock().unwrap().plugged.iter().find(|(_, (path, _))| path == folder).map(|(medium, _)| medium.clone());
+        if let Some(medium) = here { self.wait_for(&medium); }
         let world = self.0.lock().unwrap();
         world.plugged.iter().any(|(medium, (path, plugging))| {
             path == folder && world.held.iter().any(|(_, held, at)| held == medium && (!world.forgets || at == plugging))
@@ -240,6 +259,85 @@ fn a_stick_may_come_back_under_another_path() {
 }
 
 #[test]
+fn a_folder_of_songs_is_found_again_like_a_stick() {
+    let (fake, folder) = (Fake::default(), tempfile::tempdir().unwrap());
+    fake.0.lock().unwrap().forgets = true;
+    fake.plug("SONGS", "/private/var/mobile/Library/LiveFiles/com.apple.filesystems.smbclientd/9/Songs");
+    let places = app(&fake, folder.path());
+    places.take(fake.pick("SONGS"), false).unwrap();
+    let start = Instant::now();
+    fake.pull("SONGS");
+    places.folders_at(start);
+    assert_eq!(fake.asked(), ["SONGS"]);
+    fake.plug("SONGS", "/private/var/mobile/Library/LiveFiles/com.apple.filesystems.smbclientd/9/Songs");
+    for second in 1..8 { places.folders_at(start + Duration::from_secs(second)); }
+    assert!(names(&places, start + Duration::from_secs(20)).is_empty());
+    assert!(fake.asked().is_empty(), "the list of sticks asks for no folder");
+    places.folders_at(start + Duration::from_secs(9));
+    assert_eq!(fake.asked(), ["SONGS"]);
+    places.folders_at(start + Duration::from_secs(30));
+    assert_eq!((fake.asked().len(), fake.held()), (0, 1), "it is there again");
+}
+
+#[test]
+fn a_server_that_is_gone_holds_up_no_stick() {
+    let (fake, folder) = (Fake::default(), tempfile::tempdir().unwrap());
+    fake.plug("SONGS", "/private/var/mobile/Library/LiveFiles/com.apple.filesystems.smbclientd/9");
+    fake.plug("RED", &at("1111"));
+    let places = app(&fake, folder.path());
+    places.take(fake.pick("SONGS"), false).unwrap();
+    places.take(fake.pick("RED"), true).unwrap();
+    let dead = |server: Option<&str>| fake.0.lock().unwrap().dead = server.map(Into::into);
+    let start = Instant::now();
+    dead(Some("SONGS"));
+    std::thread::scope(|scope| {
+        scope.spawn(|| places.folders_at(start));
+        fake.wait_until_someone_waits();
+        let begun = Instant::now();
+        assert_eq!(names(&places, start), ["RED by name"]);
+        places.let_go(Path::new(&at("1111")));
+        places.take(fake.pick("RED"), true).unwrap();
+        assert_eq!(names(&places, start), ["RED by name"]);
+        assert!(begun.elapsed() < Duration::from_millis(500), "{:?}", begun.elapsed());
+        dead(None);
+    });
+    drop(places);
+
+    // The next start of the app, still far from the server.
+    let next = app(&fake, folder.path());
+    dead(Some("SONGS"));
+    std::thread::scope(|scope| {
+        scope.spawn(|| next.reopen());
+        fake.wait_until_someone_waits();
+        let begun = Instant::now();
+        while names(&next, Instant::now()).is_empty() { assert!(begun.elapsed() < Duration::from_secs(1)); }
+        dead(None);
+    });
+    assert_eq!(fake.held(), 2);
+}
+
+#[test]
+fn a_stick_that_is_picked_while_the_app_looks_for_it_stays() {
+    let (fake, folder) = (Fake::default(), tempfile::tempdir().unwrap());
+    fake.0.lock().unwrap().renews = true;
+    fake.plug("RED", &at("1111"));
+    let places = app(&fake, folder.path());
+    places.take(fake.pick("RED"), true).unwrap();
+    let start = Instant::now();
+    fake.0.lock().unwrap().dead = Some("RED".into());
+    std::thread::scope(|scope| {
+        scope.spawn(|| places.drives_at(start));
+        fake.wait_until_someone_waits();
+        // The answer to the question from before is about the old pick.
+        let again = Pick { bookmark: Some(b"RED+".to_vec()), ..fake.pick("RED") };
+        fake.0.lock().unwrap().dead = None;
+        places.take(again, true).unwrap();
+    });
+    assert_eq!(names(&places, start), ["RED by name"]);
+    assert_eq!(fake.held(), 1);
+}
+
+#[test]
 fn only_a_whole_drive_is_taken_as_a_stick() {
     let (fake, folder) = (Fake::default(), tempfile::tempdir().unwrap());
     fake.plug("RED", &at("1111"));
@@ -286,7 +384,7 @@ fn the_apps_own_folder_needs_no_permission_and_keeps_its_own_spelling() {
 }
 
 #[test]
-fn there_is_an_end_to_the_list_and_songs_go_last() {
+fn old_sticks_make_room_for_new_ones_and_songs_stay() {
     let (fake, folder) = (Fake::default(), tempfile::tempdir().unwrap());
     let places = app(&fake, folder.path());
     fake.plug("SONGS", "/private/var/mobile/Music");
@@ -298,10 +396,34 @@ fn there_is_an_end_to_the_list_and_songs_go_last() {
         fake.pull(&name);
         let _ = places.drives();
     }
-    assert_eq!(std::fs::read_to_string(folder.path().join("app/places.json")).unwrap().matches("\"path\"").count(), 20);
+    assert_eq!(kept(folder.path()), 21);
     assert!(places.has_folders());
-    assert_eq!(fake.held(), 20);
+    assert_eq!(fake.held(), 21);
 }
+
+#[test]
+fn a_folder_that_is_there_is_never_let_go_for_another_one() {
+    let (fake, folder) = (Fake::default(), tempfile::tempdir().unwrap());
+    let places = app(&fake, folder.path());
+    fake.plug("RED", &at("1111"));
+    places.take(fake.pick("RED"), true).unwrap();
+    let choose = |name: &str, path: &str| { fake.plug(name, path); places.take(fake.pick(name), false) };
+    for number in 0..100 { choose(&format!("F{number}"), &format!("/private/var/mobile/Music/{number}")).unwrap(); }
+    assert!(choose("ONE MORE", "/private/var/mobile/Other").unwrap_err().contains("counts as one"));
+    assert_eq!((kept(folder.path()), fake.held()), (101, 101));
+    // A stick has room of its own, and one that is chosen again needs none.
+    places.take(fake.pick("RED"), true).unwrap();
+    choose("F7", "/private/var/mobile/Music/7").unwrap();
+    assert_eq!((kept(folder.path()), fake.held()), (101, 101));
+    // The folder above all of them stands for them. The other one is only called nearly the same.
+    choose("NEARLY", "/private/var/mobile/Musi").unwrap_err();
+    choose("ALL", "/var/mobile/Music").unwrap();
+    assert_eq!((kept(folder.path()), fake.held()), (2, 2));
+    choose("ONE MORE", "/private/var/mobile/Other").unwrap();
+    assert_eq!(names(&places, Instant::now()), ["RED by name"]);
+}
+
+fn kept(folder: &Path) -> usize { std::fs::read_to_string(folder.join("app/places.json")).unwrap().matches("\"path\"").count() }
 
 #[test]
 fn a_damaged_list_is_an_empty_list() {
