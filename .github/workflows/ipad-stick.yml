@@ -7,20 +7,7 @@ name: iPad stick
 # It costs nothing, for the reasons at the top of ipad-build.yml.
 
 on:
-  push:
-    branches: [ipad, "stick/**"]
-    paths: # everything that writes a stick or reads it back
-      - Cargo.lock
-      - Cargo.toml
-      - rust-toolchain.toml
-      - crates/rbl-anlz/**
-      - crates/rbl-audio/**
-      - crates/rbl-core/**
-      - crates/rbl-export/**
-      - crates/rbl-onelibrary/**
-      - crates/rbl-pdb/**
-      - crates/rbl-stickcheck/**
-      - .github/workflows/ipad-stick.yml
+  # Not for every push: GitHub stops all jobs of a fork that uses its machines a lot (docs/ipad/building.md).
   pull_request:
     branches: [ipad]
     paths: # everything that writes a stick or reads it back
@@ -48,27 +35,48 @@ defaults:
   run:
     shell: bash # stops at the first error, also inside a pipe
 
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0 # these machines have a small disk
+
 jobs:
-  stick:
+  # On Linux first, because its machines are plentiful.
+  tests:
+    name: The own tests of the stick writer and the stick checker
     if: ${{ !github.event.repository.private }}
-    # An Intel Mac, because GitHub's free ARM Macs are often all taken. Apple's FAT32 driver is the same on both.
-    runs-on: macos-26-intel
-    timeout-minutes: 120
-    env:
-      CARGO_PROFILE_DEV_DEBUG: 0 # these machines have a small disk
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: rustup toolchain install --profile minimal # version: rust-toolchain.toml
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test --locked --no-fail-fast -p rbl-core -p rbl-export -p rbl-stickcheck
+
+  stick:
+    needs: tests
+    if: ${{ !github.event.repository.private }}
+    # An Intel Mac, because GitHub's free ARM Macs are often all taken. Apple's FAT32 driver is the same on both.
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-on-failure: true
-          save-if: ${{ github.event_name != 'pull_request' }}
+
+      - name: Build
+        run: cargo test --locked -p rbl-stickcheck --test pulled_stick --no-run
+
+      # A save waits for the disk hundreds of times, so the images go into memory if this works.
+      - name: Make a disk in memory
+        run: |
+          if diskutil erasevolume APFS sticks "$(hdiutil attach -nomount ram://12582912 | xargs)"; then
+            echo "STICKS=/Volumes/sticks" >> "$GITHUB_ENV"
+          fi
 
       - name: Pull sticks
         run: cargo test --locked -p rbl-stickcheck --test pulled_stick -- --ignored --nocapture
-
-      - name: Upstream's own tests of the stick writer, and the stick checker's
-        if: ${{ !cancelled() }}
-        run: cargo test --locked --no-fail-fast -p rbl-core -p rbl-export -p rbl-stickcheck
