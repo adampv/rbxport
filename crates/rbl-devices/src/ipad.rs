@@ -24,6 +24,7 @@ pub fn set_source(source: &'static dyn Source) -> bool { SOURCE.set(source).is_o
 #[cfg_attr(not(target_os = "ios"), allow(dead_code, reason = "only an iPad ejects this way"))]
 pub(crate) fn let_go(root: &Path) -> std::io::Result<()> {
     rbl_core::durable::sync_dir(root)?;
+    rbl_core::durable::settle(root);
     if let Some(source) = SOURCE.get() { source.let_go(root); }
     Ok(())
 }

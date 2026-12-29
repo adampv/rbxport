@@ -6,7 +6,9 @@ use std::time::Duration;
 
 mod half_done;
 mod staged_sync;
+mod whole_drive;
 pub use half_done::clear_the_first_folders;
+pub use whole_drive::{settle, sync_drive};
 
 /// Flushes a directory's entries to the device, with [`flush`].
 ///
@@ -1574,6 +1576,7 @@ impl Publication {
         // `TempDir`'s own cleanup cannot delete names exFAT lists in another
         // form; whatever this leaves, the next publication clears.
         let _ = remove_tree(discarded.path());
+        settle(root);
         Ok(())
     }
 }

@@ -3162,6 +3162,7 @@ fn export_cancellable_inner(
                 empty = dir.parent();
             }
         }
+        rbl_core::durable::settle(destination);
         Ok(())
     })?;
 
