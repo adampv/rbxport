@@ -3,7 +3,7 @@
 #![allow(unsafe_code, reason = "one call that has no safe form")]
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
-use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
+use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
 use objc2_foundation::NSProcessInfo;

@@ -108,7 +108,7 @@ mod tests {
         assert!(!first.join("Contents").exists());
 
         let_go(&first).unwrap();
-        assert_eq!(*source.left.lock().unwrap(), [first.clone()]);
+        assert_eq!(source.left.lock().unwrap().as_slice(), std::slice::from_ref(&first));
         assert_eq!(drives().into_iter().map(|drive| drive.mount_point).collect::<Vec<_>>(), [second]);
         std::fs::remove_dir_all(&first).unwrap();
         assert!(let_go(&first).is_err(), "nobody may pull out a drive that did not answer");
