@@ -4310,6 +4310,7 @@ dependencies = [
  "rbl-onelibrary",
  "rbl-pdb",
  "rbl-prolink",
+ "rbl-stickcheck",
  "rusqlite",
  "rustix",
  "semver",

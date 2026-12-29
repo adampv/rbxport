@@ -29,6 +29,7 @@ Rust's `target_vendor = "apple"` covers macOS and iPadOS together. Prefer it in 
 ```sh
 pnpm exec tsc --noEmit
 pnpm exec eslint src/ipad --max-warnings 0
+pnpm exec vitest run src/ipad
 pnpm exec vite build --config vite.ipad.config.ts
 cargo test --workspace
 ```
@@ -48,7 +49,7 @@ Keep it that rare. GitHub has stopped the jobs of this fork once, see
 
 ## More
 
-- [building.md](building.md): build the app and put it on a real iPad
+- [building.md](building.md): build the app, put it on a real iPad and test that iPad
 - [stick-safety.md](stick-safety.md): what keeps a USB stick whole, how that is tested, what is still open. Read it
   before you change anything that writes a stick
 - [link-test.md](link-test.md): try PRO DJ LINK without a player

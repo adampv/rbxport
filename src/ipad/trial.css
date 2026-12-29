@@ -1,0 +1,12 @@
+/* "Test This iPad" (trial.ts): beside the app and not over it, because the person uses the app while it asks. */
+[data-ipad-test] { position: fixed; z-index: 95; inset: 0 0 0 auto; box-sizing: border-box; width: min(400px, 100%); padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; font-size: 16px; line-height: 1.4; color: #eee; background: #1b1b1b; border-left: 1px solid #444; }
+[data-ipad-test][hidden] { display: none; }
+[data-ipad-test] header { display: flex; justify-content: space-between; align-items: center; }
+[data-ipad-test] :is(h2, h3, p) { margin: 0; }
+[data-ipad-test] h2 { font-size: 20px; }
+[data-ipad-test] > div, [data-ipad-test] section { display: flex; flex-direction: column; gap: 8px; }
+[data-ipad-test] section { padding-bottom: 8px; border-bottom: 1px solid #333; }
+[data-ipad-test] section p { font-size: 14px; color: #aaa; }
+[data-ipad-test] button { min-height: 44px; padding: 8px 14px; font-size: 16px; color: #fff; background: #0a5fd0; border: 0; border-radius: 8px; }
+[data-ipad-test] :is(section button, header button, button[data-quiet]) { text-align: left; background: #333; }
+[data-ipad-test] textarea { flex: none; box-sizing: border-box; width: 100%; padding: 8px; font: 13px/1.4 ui-monospace, monospace; color: #ccc; background: #111; border: 1px solid #333; border-radius: 8px; -webkit-user-select: text; user-select: text; }

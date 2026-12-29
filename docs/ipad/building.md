@@ -48,6 +48,16 @@ or of Tauri.
 **At least once a year** the app has to be installed again, because Apple's permission inside it runs out. On that day
 it stops opening, but its data stays. Do it before a trip, not on one.
 
+## The first evening with the iPad
+
+☰ > View > "Test This iPad…" finds out what no document says: whether iPadOS lets the app reserve, rename and flush
+files on a stick, what it calls FAT32, how a pulled stick looks, whether the app finds it again, what happens to an app
+that sleeps while it holds a stick, how much memory there is, and whether sound and touch work as expected.
+
+You need a USB stick that nobody needs any more and ten songs in the Files app. The test writes only in a folder of its
+own and deletes it at the end. Its report names no stick and no song. "Copy Report" puts it on the clipboard, for
+whoever works on the app next.
+
 ## When GitHub does not run the jobs
 
 **"cancelled" without a single step.** GitHub drops a job when none of its Macs is free for 15 minutes. Nothing is wrong

@@ -6,6 +6,8 @@ mod files;
 mod parents;
 mod places;
 mod screen;
+pub mod test_screen;
+mod trial;
 
 /// Runs once, before the library is opened.
 pub fn start(app: &tauri::AppHandle) {

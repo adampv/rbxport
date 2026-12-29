@@ -1,13 +1,13 @@
 //! What the page can ask for: a stick, folders, songs, a place to keep a file. And the step at the start of the app that
 //! opens the places of last time again.
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewWindow};
 
-use super::files::{choose, hand_over, pick, Apple, Wanted};
+use super::files::{choose, describe, hand_over, pick, Apple, Wanted};
 use super::places::Places;
 use super::{copies, parents};
 use crate::commands::blocking;
@@ -16,14 +16,16 @@ use crate::error::{AppError, AppResult, ErrorKind};
 /// How long the start of the app waits for folders of songs outside the app. iPadOS ends an app that starts too slowly.
 const PATIENCE: Duration = Duration::from_secs(3);
 
-struct Doors {
-    places: Places<Apple>,
+pub(super) struct Doors {
+    pub places: Places<Apple>,
     documents: PathBuf,
 }
 
 static DOORS: OnceLock<Doors> = OnceLock::new();
+/// Why the last drive was not taken, with all that iPadOS says about it. For the report of `test_screen.rs`.
+pub(super) static REFUSED: Mutex<Option<String>> = Mutex::new(None);
 
-fn doors() -> AppResult<&'static Doors> { DOORS.get().ok_or_else(|| AppError::internal("the app's own folder is not known")) }
+pub(super) fn doors() -> AppResult<&'static Doors> { DOORS.get().ok_or_else(|| AppError::internal("the app's own folder is not known")) }
 
 /// The library must not be opened before this.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
@@ -68,8 +70,12 @@ pub async fn ipad_choose(window: WebviewWindow, kind: Kind, several: bool, endin
         let mut paths = Vec::new();
         for url in choose(&window, if in_place { Wanted::Folders } else { Wanted::Copies(endings) }, several) {
             let pick = pick(&url).ok_or_else(|| wrong("The app cannot use this place, because iPadOS gives it no path."))?;
+            let facts = if matches!(kind, Kind::Drive) { describe(&pick.path) } else { Vec::new() };
             let path = match kind {
-                Kind::Drive | Kind::Folder => doors.places.take(pick, matches!(kind, Kind::Drive)).map_err(wrong)?,
+                Kind::Drive | Kind::Folder => doors.places.take(pick, matches!(kind, Kind::Drive)).map_err(|text| {
+                    *REFUSED.lock().unwrap_or_else(PoisonError::into_inner) = Some(format!("{text} {}", facts.join("; ")));
+                    wrong(text)
+                })?,
                 Kind::Song => copies::keep(&pick.path, &doors.documents)
                     .map_err(|error| wrong("A song could not be copied into the app.").with_detail(error.to_string()))?,
                 Kind::File => pick.path,
@@ -82,7 +88,7 @@ pub async fn ipad_choose(window: WebviewWindow, kind: Kind, several: bool, endin
     }).await
 }
 
-fn wrong(text: impl Into<String>) -> AppError { AppError::new(ErrorKind::NotFound, text) }
+pub(super) fn wrong(text: impl Into<String>) -> AppError { AppError::new(ErrorKind::NotFound, text) }
 
 /// Where to write a file that [`ipad_hand_over`] will offer.
 #[tauri::command]

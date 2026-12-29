@@ -604,6 +604,8 @@ pub fn run() {
             mobile::dialogs::ipad_new_file,
             #[cfg(mobile)]
             mobile::dialogs::ipad_hand_over,
+            #[cfg(mobile)]
+            mobile::test_screen::ipad_trial,
             browse_settings::rekordbox_browse_settings,
             browse_settings::rekordbox_view_colours,
             browse_settings::set_hot_cue_colour,

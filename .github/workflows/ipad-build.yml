@@ -49,6 +49,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec tsc --noEmit
       - run: pnpm exec eslint src/ipad --max-warnings 0
+      - run: pnpm exec vitest run src/ipad
       - run: pnpm exec vite build --config vite.ipad.config.ts --outDir dist/ipad --emptyOutDir
 
   # Both versions in one job. GitHub cancels a job that gets no Mac within 15 minutes, and free ones are rare.

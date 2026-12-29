@@ -3,14 +3,17 @@ import type { Backend } from "../ipc/types";
 import { chooseDrive } from "./drives";
 
 /** What only the iPad has. Every other entry sends its id to upstream's page. */
-const OWN: Readonly<Record<string, () => void>> = { "ipad-drive": () => void chooseDrive() };
+const OWN: Readonly<Record<string, () => void>> = { "ipad-drive": () => void chooseDrive(), "ipad-test": () => void test() };
+
+/** Loaded only when it is wanted. */
+export const test = async () => (await import("./trial")).openTest();
 
 const MENUS: Record<string, readonly (readonly [string, string])[]> = {
   File: [["ipad-drive", "Choose USB Stick…"], ["import", "Import Track"], ["import-folder", "Import Folder"], ["import-xml", "Import rekordbox xml"],
     ["missing", "Display All Missing Files"], ["duplicates", "Display All Duplicated Files"], ["export-xml", "Export Collection in xml format"]],
   Edit: [["undo", "Undo"], ["redo", "Redo"]],
   View: [["info", "Information Window"], ["sub", "Sub-Browser Window"], ["layout-one", "1 Player"], ["layout-two", "2 Players"],
-    ["layout-simple", "Simple Player"], ["layout-browser", "Full Browser"], ["locate-loaded", "Locate track loaded on deck"], ["settings", "Preferences"]],
+    ["layout-simple", "Simple Player"], ["layout-browser", "Full Browser"], ["locate-loaded", "Locate track loaded on deck"], ["settings", "Preferences"], ["ipad-test", "Test This iPad…"]],
 };
 
 let listener: ((id: string) => void) | null = null;

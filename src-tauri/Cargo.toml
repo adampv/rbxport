@@ -130,14 +130,20 @@ midir = "0.11"
 libc = "0.2"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = [
-  "std", "NSArray", "NSCalendar", "NSData", "NSDate", "NSDateFormatter", "NSError", "NSFormatter", "NSLocale", "NSString", "NSTimeZone", "NSURL",
+  "std", "NSArray", "NSCalendar", "NSData", "NSDate", "NSDateFormatter", "NSError", "NSFormatter", "NSLocale", "NSProcessInfo", "NSString",
+  "NSTimeZone", "NSURL",
 ] }
 objc2-ui-kit = { version = "0.3", default-features = false, features = [
   "std", "block2", "objc2-uniform-type-identifiers", "NSLayoutAnchor", "NSLayoutConstraint", "UIDocumentPickerViewController", "UILayoutGuide",
   "UIResponder", "UIView", "UIViewController", "UIViewLayoutRegion",
 ] }
 objc2-uniform-type-identifiers = { version = "0.3", default-features = false, features = ["std", "UTCoreTypes", "UTType"] }
-rustix = { version = "1", features = ["fs"] }
+rbl-stickcheck = { path = "../crates/rbl-stickcheck" }
+rustix = { version = "1", features = ["fs", "system"] }
+
+# For tests/ipad_trial.rs, on every computer. In a table of its own, because upstream adds lines to the one above.
+[target.'cfg(all())'.dev-dependencies]
+rbl-stickcheck = { path = "../crates/rbl-stickcheck" }
 
 # Inspect the actual AppKit key equivalents in the existing main-thread menu test.
 [target.'cfg(target_os = "macos")'.dev-dependencies]

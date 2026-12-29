@@ -1,6 +1,7 @@
 //! Apple's dialogs for files, and what iPadOS says about a chosen place. The rules are in `places.rs`, which is tested on
 //! any computer. This file only asks.
 #![allow(unsafe_code, reason = "calls Apple's Objective-C interfaces")]
+#![allow(clippy::cast_precision_loss, reason = "sizes for a person to read")]
 use std::cell::{Cell, RefCell};
 use std::ffi::CStr;
 use std::path::{Path, PathBuf};
@@ -12,7 +13,8 @@ use objc2::runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject
 use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
 use objc2_foundation::{
     NSArray, NSData, NSString, NSURLBookmarkCreationOptions, NSURLBookmarkResolutionOptions, NSURLLocalizedNameKey, NSURLResourceKey,
-    NSURLVolumeLocalizedNameKey, NSURLVolumeNameKey, NSURL,
+    NSURLVolumeIsEjectableKey, NSURLVolumeIsInternalKey, NSURLVolumeIsLocalKey, NSURLVolumeIsReadOnlyKey, NSURLVolumeLocalizedFormatDescriptionKey,
+    NSURLVolumeLocalizedNameKey, NSURLVolumeMaximumFileSizeKey, NSURLVolumeNameKey, NSURLVolumeSubtypeKey, NSURLVolumeTypeNameKey, NSURL,
 };
 use objc2_ui_kit::{UIDocumentPickerDelegate, UIDocumentPickerViewController, UIModalPresentationStyle, UIViewController};
 use objc2_uniform_type_identifiers::{UTType, UTTypeFolder, UTTypeItem};
@@ -85,17 +87,51 @@ fn name(url: &NSURL, path: &Path) -> Option<String> {
     keys.into_iter().filter_map(|key| text(url, key)).find(|name| !name.is_empty() && (!on_drive || *name != number))
 }
 
-fn text(url: &NSURL, key: &NSURLResourceKey) -> Option<String> {
+fn text(url: &NSURL, key: &NSURLResourceKey) -> Option<String> { value(url, key)?.downcast::<NSString>().ok().map(|text| text.to_string()) }
+
+fn value(url: &NSURL, key: &NSURLResourceKey) -> Option<Retained<AnyObject>> {
     let mut value: Option<Retained<AnyObject>> = None;
     // SAFETY: `value` outlives the call.
     unsafe { url.getResourceValue_forKey_error(&mut value, key) }.ok()?;
-    value?.downcast::<NSString>().ok().map(|text| text.to_string())
+    value
+}
+
+/// All that iPadOS says about the drive of a folder, for a report. It holds no name.
+pub fn describe(folder: &Path) -> Vec<String> {
+    let mut lines = vec![match rustix::fs::statfs(folder) {
+        Err(error) => format!("the system says nothing about the drive: {error}"),
+        Ok(facts) => {
+            let start = folder.as_os_str().as_encoded_bytes();
+            format!(
+                "the system calls its format \"{}\", type {}, flags {:#x}, {:.1} GB, pieces of {} bytes, starts {}",
+                word(&facts.f_fstypename), facts.f_fssubtype, facts.f_flags, facts.f_blocks as f64 * f64::from(facts.f_bsize) / 1e9, facts.f_bsize,
+                if word(&facts.f_mntonname).as_bytes() == start { "at the chosen folder" } else { "at another folder" },
+            )
+        }
+    }];
+    let Some(url) = NSURL::from_directory_path(folder) else { return lines };
+    // SAFETY: names that Foundation defines.
+    let keys = unsafe {
+        [("format", NSURLVolumeLocalizedFormatDescriptionKey), ("type", NSURLVolumeTypeNameKey), ("subtype", NSURLVolumeSubtypeKey),
+            ("largest file", NSURLVolumeMaximumFileSizeKey), ("local", NSURLVolumeIsLocalKey), ("internal", NSURLVolumeIsInternalKey),
+            ("ejectable", NSURLVolumeIsEjectableKey), ("read only", NSURLVolumeIsReadOnlyKey)]
+    };
+    let said = keys.map(|(name, key)| {
+        // SAFETY: every object has a description, and it is a text.
+        let said = value(&url, key).map(|value| -> Retained<NSString> { unsafe { msg_send![&*value, description] } });
+        format!("{name} {}", said.map_or_else(|| "?".into(), |said| said.to_string()))
+    });
+    lines.push(format!("Files says: {}", said.join(", ")));
+    lines
+}
+
+fn word(bytes: &[std::ffi::c_char]) -> String {
+    // SAFETY: the system ends its texts with a zero.
+    unsafe { CStr::from_ptr(bytes.as_ptr()) }.to_string_lossy().into_owned()
 }
 
 fn drive(folder: &Path, home: &Path) -> Option<Drive> {
     let facts = rustix::fs::statfs(folder).ok()?;
-    // SAFETY: the system ends its texts with a zero.
-    let word = |bytes: &[std::ffi::c_char]| unsafe { CStr::from_ptr(bytes.as_ptr()) }.to_string_lossy().into_owned();
     #[allow(clippy::cast_sign_loss, reason = "a single bit")]
     let flag = |flag: libc::c_int| facts.f_flags & flag as u32 != 0;
     let root = word(&facts.f_mntonname);
