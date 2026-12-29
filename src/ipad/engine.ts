@@ -1,5 +1,9 @@
 // The commands that only the iPad's engine has (src-tauri/src/mobile/).
 import { tauriInvoke } from "../ipc/invoke";
+import { errorMessage } from "../lib/errorMessage";
+
+/** What went wrong, for a person. An error from the engine holds its reason already, and errorMessage would add it once more. */
+export const reason = (error: unknown): string => (error instanceof Error ? error.message : errorMessage(error));
 
 export type ChooseKind = "drive" | "folder" | "song" | "file";
 

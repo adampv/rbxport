@@ -4,14 +4,17 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { Backend, Device, ExportProgress } from "../ipc/types";
 
 const engine = vi.hoisted((): { asked: string[]; broken: Record<string, string>; bad: Set<string>; silent: string; run: number; refused: string; sync: string } => ({ asked: [], broken: {}, bad: new Set(), silent: "", run: 1, refused: "", sync: "done" }));
-vi.mock("../ipc/invoke", () => ({
-  tauriInvoke: () => Promise.resolve((command: string, { step, stick }: { step: string; stick: string | null }) => {
-    if (command === "ipad_choose") return engine.refused ? Promise.reject(Object.assign(new Error("Not taken."), { kind: "notFound", detail: engine.refused })) : Promise.resolve({ paths: [], faults: [] });
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: async (command: string, { step, stick }: { step: string; stick: string | null }) => {
+    await Promise.resolve();
+    // The engine's errors are such objects.
+    const fail = (message: string, detail = "") => { throw { kind: "notFound", message, detail } as unknown as Error; };
+    if (command === "ipad_choose") return engine.refused ? fail("Not taken.", engine.refused) : { paths: [], faults: [] };
     engine.asked.push(stick ? `${step} ${stick}` : step);
     if (engine.silent === step) return new Promise(() => {});
-    if (engine.broken[step]) return Promise.reject(new Error(engine.broken[step]));
-    return Promise.resolve({ good: !engine.bad.has(step), lines: [`answer to ${step}`], run: engine.run });
-  }),
+    if (engine.broken[step]) return fail(engine.broken[step]);
+    return { good: !engine.bad.has(step), lines: [`answer to ${step}`], run: engine.run };
+  },
 }));
 
 const sticks = [{ name: "MY STICK", path: "/x/1" }, { name: "MY STICK", path: "/x/2" }] as Device[];

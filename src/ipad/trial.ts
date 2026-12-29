@@ -2,9 +2,9 @@
 // the stick, is src-tauri/src/mobile/trial.rs. The report names no stick and no song, so that it can be passed on.
 import { getBackend } from "../ipc/client";
 import { tauriInvoke } from "../ipc/invoke";
-import { errorMessage } from "../lib/errorMessage";
 import { isExportActive } from "../lib/exportProgress";
 import { chooseDrive } from "./drives";
+import { reason } from "./engine";
 import "./trial.css";
 
 type Step = "facts" | "begin" | "write" | "small" | "big" | "database" | "gone" | "back" | "sleep" | "awake" | "end" | "check";
@@ -91,7 +91,7 @@ class Screen {
       return answer;
     } catch (error) {
       const byHand = error instanceof Stopped;
-      this.lines = [...before, `${words} ${byHand ? `NO ANSWER after ${secondsSince(start)} s` : errorMessage(error)}`];
+      this.lines = [...before, `${words} ${byHand ? `NO ANSWER after ${secondsSince(start)} s` : reason(error)}`];
       throw byHand ? error : new Stopped("STOPPED by this error");
     }
   }
@@ -287,7 +287,7 @@ async function start(part: Part, box: HTMLElement, mark?: Mark): Promise<void> {
     if (!mark) await part.run(screen);
     else await (typeof part.resume === "function" ? part.resume(screen, mark) : screen.goOn(mark));
   } catch (error) {
-    last = error instanceof Stopped ? error.message : `STOPPED: ${errorMessage(error)}`;
+    last = error instanceof Stopped ? error.message : `STOPPED: ${reason(error)}`;
   }
   await screen.tidyUp();
   screen.note(last);
@@ -310,7 +310,7 @@ async function facts(): Promise<void> {
   try {
     lines.push(...(await engine("facts")).lines);
   } catch (error) {
-    lines.push(errorMessage(error));
+    lines.push(reason(error));
   }
   report["ipad"] = lines;
   showReport();

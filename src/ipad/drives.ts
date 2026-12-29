@@ -1,7 +1,6 @@
 // The way to open a stick to the app. iPadOS shows an app no drive that the person has not picked once.
 import { getBackend } from "../ipc/client";
-import { errorMessage } from "../lib/errorMessage";
-import { choose } from "./engine";
+import { choose, reason } from "./engine";
 
 /** The last one is for sticks. Its label is a word, and upstream translates words. */
 const COLUMN = ".SyncManager-module__column:last-child";
@@ -15,7 +14,7 @@ export async function chooseDrive(): Promise<string | null> {
   try {
     return (await choose("drive")).paths.length > 0 ? null : "cancelled";
   } catch (error) {
-    const why = errorMessage(error);
+    const why = reason(error);
     await backend.tell(why, "USB stick");
     return why;
   }
