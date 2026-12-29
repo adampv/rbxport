@@ -17,7 +17,7 @@ cargo run --release -p rbl-link --example link_standin -- en7 --watch 7200  # a 
 ```
 
 Take the network that the iPad is on, too: the same Wi-Fi, but not a guest network, or the adapter with the cable to the
-iPad. Then switch on LINK in the app.
+iPad. Then open ☰ > Preferences > PRO DJ LINK in the app and tap Connect to PRO DJ LINK.
 
 ## The first evening
 

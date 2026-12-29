@@ -1,6 +1,8 @@
-/* "Test This iPad" (trial.ts): beside the app and not over it, because the person uses the app while it asks. */
-[data-ipad-test] { position: fixed; z-index: 95; inset: 0 0 0 auto; box-sizing: border-box; width: min(400px, 100%); padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; font-size: 16px; line-height: 1.4; color: #eee; background: #1b1b1b; border-left: 1px solid #444; }
-[data-ipad-test][hidden] { display: none; }
+/* "Test This iPad" (trial.ts): beside the app, because the person uses the app while it asks, and below the ☰ button. The
+   button that brings the panel back stands beside ☰, and looks like it. */
+[data-ipad-test] { position: fixed; z-index: 95; inset: 44px 0 0 auto; box-sizing: border-box; width: min(400px, 100%); padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; font-size: 16px; line-height: 1.4; color: #eee; background: #1b1b1b; border: solid #444; border-width: 1px 0 0 1px; }
+:is([data-ipad-test], #ipad-test-tab)[hidden] { display: none; }
+#ipad-test-tab { position: fixed; z-index: 90; top: 0; left: calc(50% + 30px); height: 44px; padding: 0 14px; font-size: 16px; color: #fff; background: #0a5fd0; border: 0; border-radius: 0 0 10px 10px; }
 [data-ipad-test] header { display: flex; justify-content: space-between; align-items: center; }
 [data-ipad-test] :is(h2, h3, p) { margin: 0; }
 [data-ipad-test] h2 { font-size: 20px; }

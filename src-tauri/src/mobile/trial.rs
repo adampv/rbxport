@@ -5,6 +5,7 @@
 //! What the test writes on a stick goes into one new folder, which it deletes at the end. It opens nothing else there.
 //! All of it runs on any computer, too (`tests/ipad_trial.rs`).
 #![allow(clippy::cast_precision_loss, reason = "speeds for a person to read")]
+use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -18,9 +19,13 @@ use rbl_devices::Device;
 use serde::{Deserialize, Serialize};
 
 const FOLDER: &str = "rbxport-test-";
-/// Written first, and read again after the stick was pulled out.
+/// Written first and deleted last. The stick is known by it, and a later test knows a folder that was left behind.
 const PROBE: &str = "probe.bin";
 const PROBE_LENGTH: usize = 4096;
+/// All other files of the test are in here, beside the probe.
+const FILES: &str = "files";
+/// Stands for a long song.
+const SONG: &str = "song.bin";
 
 /// What one step found out.
 #[derive(Debug, Serialize)]
@@ -60,6 +65,14 @@ fn told<T>(answer: io::Result<T>, root: &Path, good: impl FnOnce(T) -> String) -
 
 fn wrong(text: impl Into<String>) -> io::Error { io::Error::other(text.into()) }
 
+fn speed(megabytes: usize, start: Instant) -> String { format!("{:.0} MB per second", megabytes as f64 / start.elapsed().as_secs_f64().max(0.001)) }
+
+/// Deletes a folder of the test. Where this is cut off, the probe is still there, and a later test goes on with it.
+fn clear(folder: &Path) -> io::Result<()> {
+    durable::remove_tree(&folder.join(FILES))?;
+    durable::remove_tree(folder)
+}
+
 /// Bytes that no drive can make smaller, always the same for one seed.
 fn noise(seed: u64, length: usize) -> Vec<u8> {
     let mut state = seed | 1;
@@ -92,30 +105,37 @@ pub struct Trial {
     folder: String,
     probe: Vec<u8>,
     same: durable::VolumeIdentity,
+    /// The length of [`SONG`] in megabytes, once it is written.
+    song: usize,
     night: Option<Night>,
 }
 
 impl Trial {
     /// Makes the test's own folder on the stick, and deletes one that an earlier test had to leave behind.
-    pub fn begin(root: &Path) -> io::Result<Self> {
+    pub fn begin(root: &Path) -> Result<Self, String> { Self::make(root).map_err(|error| explain(&error, root)) }
+
+    fn make(root: &Path) -> io::Result<Self> {
         let same = durable::VolumeIdentity::capture(root)?;
-        for old in fs::read_dir(root)?.filter_map(Result::ok).filter(|entry| entry.file_name().to_string_lossy().starts_with(FOLDER)) {
-            if fs::metadata(old.path().join(PROBE)).is_ok_and(|probe| probe.len() == PROBE_LENGTH as u64) { durable::remove_tree(&old.path())?; }
+        let old: Vec<_> = fs::read_dir(root)?.filter_map(Result::ok).filter(|entry| entry.file_name().to_string_lossy().starts_with(FOLDER)).map(|entry| entry.path()).collect();
+        for old in old {
+            let ours = fs::metadata(old.join(PROBE)).is_ok_and(|probe| probe.len() == PROBE_LENGTH as u64);
+            if ours || fs::read_dir(&old).is_ok_and(|mut list| list.next().is_none()) { clear(&old)?; }
         }
         let made = tempfile::Builder::new().prefix(FOLDER).tempdir_in(root)?;
+        fs::create_dir(made.path().join(FILES))?;
         let folder = made.path().file_name().unwrap_or_default().to_string_lossy().into_owned();
         let probe = noise(uuid::Uuid::new_v4().as_u64_pair().0, PROBE_LENGTH);
         durable::write(&made.path().join(PROBE), &probe)?;
         durable::sync_dir(root)?;
         let _ = made.keep();
-        Ok(Self { root: root.to_owned(), folder, probe, same, night: None })
+        Ok(Self { root: root.to_owned(), folder, probe, same, song: 0, night: None })
     }
 
-    fn place(&self, name: &str) -> PathBuf { self.root.join(&self.folder).join(name) }
+    fn place(&self, name: &str) -> PathBuf { self.root.join(&self.folder).join(if name == PROBE { "" } else { FILES }).join(name) }
 
     /// Asked before anything is written: a stick that went away must not come back as an ordinary folder on the iPad.
     fn is_here(&self, answer: &mut Answer) -> bool {
-        let there = self.same.check(&self.root).and_then(|()| fs::metadata(self.place(PROBE)));
+        let there = fs::read(self.place(PROBE)).and_then(|probe| same(&probe, &self.probe));
         if let Err(error) = &there {
             answer.good = false;
             answer.say(format!("the stick is gone: {}", explain(error, &self.root)));
@@ -127,9 +147,15 @@ impl Trial {
     pub fn end(mut self) -> Answer {
         self.night = None;
         let mut answer = Answer::new();
+        if !self.is_here(&mut answer) {
+            answer.say("the test's folder is still on it, and the next test on the same stick deletes it");
+            return answer;
+        }
         answer.check(&self.root, "delete the test's folder", || {
-            durable::remove_tree(&self.root.join(&self.folder))?;
-            durable::sync_dir(&self.root).map(|()| String::new())
+            clear(&self.root.join(&self.folder))?;
+            durable::sync_dir(&self.root)?;
+            durable::settle(&self.root);
+            Ok(String::new())
         });
         answer
     }
@@ -174,7 +200,7 @@ impl Trial {
         });
         answer.check(root, "take only a free name", || {
             let fresh = |seed| -> io::Result<_> {
-                let mut fresh = tempfile::NamedTempFile::new_in(self.root.join(&self.folder))?;
+                let mut fresh = tempfile::NamedTempFile::new_in(self.place(""))?;
                 fresh.write_all(&noise(seed, 100))?;
                 Ok(fresh.into_temp_path())
             };
@@ -190,7 +216,7 @@ impl Trial {
         answer.check(root, "names with accents and Japanese", || {
             let name = "Beyonc\u{e9} \u{2013} D\u{e9}j\u{e0} Vu \u{65e5}\u{672c} (Extended Mix).mp3";
             fs::write(self.place(name), b"x")?;
-            let listed: Vec<_> = fs::read_dir(self.root.join(&self.folder))?.filter_map(|entry| Some(entry.ok()?.file_name().to_string_lossy().into_owned())).collect();
+            let listed: Vec<_> = fs::read_dir(self.place(""))?.filter_map(|entry| Some(entry.ok()?.file_name().to_string_lossy().into_owned())).collect();
             if listed.iter().any(|other| other == name) { return Ok("kept as written".into()); }
             if self.place(name).is_file() { Ok("listed in another spelling, and found by the first one".into()) } else { Err(wrong("not found again")) }
         });
@@ -199,18 +225,19 @@ impl Trial {
             fs::write(self.place(&name), b"x")?;
             fs::remove_file(self.place(&name)).map(|()| String::new())
         });
-        for (name, path) in [("a file", self.place("one.bin")), ("a folder", self.root.join(&self.folder))] {
+        for (name, path) in [("a file", self.place("one.bin")), ("a folder", self.place(""))] {
             // An answer of its own: the writer has a second way for a "no".
             let full = File::open(&path).and_then(|file| file.sync_all());
             answer.say(format!("flush {name} down to the drive's own memory: {}", told(full, root, |()| "yes".into())));
         }
+        answer.say(format!("sync the whole drive, so that it is not marked as in use: {}", told(durable::sync_drive(root), root, |()| "yes".into())));
         answer.check(root, "delete a folder with what is in it", || {
             durable::remove_tree(&self.place("PIONEER2"))?;
             if self.place("PIONEER2").exists() { Err(wrong("it is still there")) } else { Ok(String::new()) }
         });
         answer.check(root, "reserve the stick for one writer", || self.reserve());
         answer.check(root, "the stick stays the same one while it is written", || self.same.check(&self.root).map(|()| String::new()));
-        let extra = fs::read_dir(self.root.join(&self.folder)).map(|list| list.filter_map(Result::ok).filter(|entry| entry.file_name().to_string_lossy().starts_with("._")).count());
+        let extra = fs::read_dir(self.place("")).map(|list| list.filter_map(Result::ok).filter(|entry| entry.file_name().to_string_lossy().starts_with("._")).count());
         answer.say(format!("extra files that iPadOS put next to ours: {}", told(extra, root, |count| count.to_string())));
         answer
     }
@@ -227,7 +254,7 @@ impl Trial {
         FileExt::unlock(&second).map(|()| "a second writer has to wait".into())
     }
 
-    /// The small files that go with every song, all at once as an export does it, and one by one.
+    /// The small files that go with every song, in the same way as an export writes them, and one by one.
     pub fn many(&self, songs: usize) -> Answer {
         let mut answer = Answer::new();
         if !self.is_here(&mut answer) { return answer; }
@@ -244,12 +271,13 @@ impl Trial {
                     paths.push(path);
                 }
             }
-            export.commit(&paths)?;
+            let together = export.commit_retained_staged_with_absent(&paths, &BTreeSet::new())?;
+            export.finalize()?;
             for (at, path) in paths.iter().enumerate() {
                 let song = at / 3;
                 same(&fs::read(group.join(path))?, &noise(song as u64 + 5, 4000 + song * 7))?;
             }
-            Ok("all as written".into())
+            Ok(if together { "flushed together" } else { "flushed one by one, which is the slow way" }.into())
         });
         answer.check(&self.root, "20 small files one by one", || {
             for number in 0..20 { durable::write(&self.place(&format!("single{number}")), &noise(number, 4000))?; }
@@ -259,33 +287,34 @@ impl Trial {
     }
 
     /// The speed of a long song. `source` is a folder of the app.
-    pub fn big(&self, source: &Path, megabytes: usize) -> Answer {
+    pub fn big(&mut self, source: &Path, megabytes: usize) -> Answer {
         let mut answer = Answer::new();
         if !self.is_here(&mut answer) { return answer; }
-        let speed = |start: Instant| format!("{:.0} MB per second", megabytes as f64 / start.elapsed().as_secs_f64().max(0.001));
-        let (from, to) = (source.join("rbxport-test-song"), self.place("song.bin"));
+        let (from, to) = (source.join("rbxport-test-song"), self.place(SONG));
         answer.check(&self.root, &format!("write {megabytes} MB"), || {
             let mut file = File::create(&from)?;
             for part in 0..megabytes { file.write_all(&noise(part as u64 + 9, 1_000_000))?; }
             drop(file);
             let start = Instant::now();
             durable::copy(&from, &to)?;
-            Ok(speed(start))
+            Ok(speed(megabytes, start))
         });
         let _ = fs::remove_file(&from);
-        answer.check(&self.root, "read it back from the drive", || {
-            let start = Instant::now();
-            let mut file = File::open(&to)?;
-            #[cfg(target_vendor = "apple")]
-            rustix::fs::fcntl_nocache(&file, true)?;
-            let mut part = vec![0; 1_000_000];
-            for number in 0..megabytes {
-                file.read_exact(&mut part)?;
-                same(&part, &noise(number as u64 + 9, 1_000_000))?;
-            }
-            Ok(speed(start))
-        });
+        self.song = megabytes;
+        // What the system has just written, it still knows. Only `back` asks the stick itself.
+        answer.check(&self.root, "read it back, perhaps from the iPad's memory", || self.read_song());
         answer
+    }
+
+    fn read_song(&self) -> io::Result<String> {
+        let start = Instant::now();
+        let mut file = File::open(self.place(SONG))?;
+        let mut part = vec![0; 1_000_000];
+        for number in 0..self.song {
+            file.read_exact(&mut part)?;
+            same(&part, &noise(number as u64 + 9, 1_000_000))?;
+        }
+        Ok(speed(self.song, start))
     }
 
     /// Both libraries on a stick are read and written by a database engine, which has its own way to reserve a file.
@@ -327,7 +356,8 @@ impl Trial {
             std::thread::sleep(Duration::from_millis(100));
         }
         let root = &self.root;
-        answer.say(format!("noticed after {} ms", start.elapsed().as_millis()));
+        let noticed = start.elapsed().as_millis();
+        answer.say(if noticed < 100 { "gone when the test looked".into() } else { format!("gone {noticed} ms after the first look") });
         answer.say(format!("its folder: {}", told(fs::metadata(root), root, |_| "still there".into())));
         answer.say(format!("a list of its files: {}", told(fs::read_dir(root), root, |list| format!("{} entries", list.count()))));
         answer.say(format!("a file on it: {}", told(fs::metadata(self.place(PROBE)), root, |_| "still there".into())));
@@ -359,6 +389,7 @@ impl Trial {
         self.root = found.mount_point;
         let root = self.root.clone();
         answer.check(&root, "a file from before the pull", || same(&fs::read(self.place("one.bin"))?, &noise(2, 50_000)));
+        if self.song > 0 { answer.check(&root, &format!("{} MB from before the pull, read from the stick itself", self.song), || self.read_song()); }
         answer.check(&root, "a new file", || durable::write(&self.place("after.bin"), &noise(6, 1000)).map(|()| String::new()));
         match durable::VolumeIdentity::capture(&root) {
             Ok(same) => self.same = same,
@@ -368,7 +399,9 @@ impl Trial {
     }
 
     /// Reserves the stick, as an export does, for the time in which the person leaves the app.
-    pub fn sleep(&mut self, note: &Path, run: u32) -> io::Result<()> {
+    pub fn sleep(&mut self, note: &Path, run: u32) -> Result<(), String> { self.reserve_until_morning(note, run).map_err(|error| explain(&error, &self.root)) }
+
+    fn reserve_until_morning(&mut self, note: &Path, run: u32) -> io::Result<()> {
         let lock = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(self.place("lock"))?;
         FileExt::try_lock_exclusive(&lock)?;
         let since = SystemTime::now();
@@ -403,7 +436,7 @@ pub fn ended_asleep(note: &Path, run: u32) -> Option<String> {
     let kept: Asleep = serde_json::from_slice(&fs::read(note).ok()?).ok()?;
     if kept.run == run { return None; }
     let _ = fs::remove_file(note);
-    Some(format!("sleeping with a reserved stick: THE APP WAS ENDED, {} s before this start of the test", seconds(SystemTime::now()).saturating_sub(kept.since)))
+    Some(format!("sleeping with a reserved stick: THE APP HAS ENDED. The stick had been reserved {} s ago", seconds(SystemTime::now()).saturating_sub(kept.since)))
 }
 
 /// The answer of the stick checker, without the names it found.
