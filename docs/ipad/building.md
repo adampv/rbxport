@@ -5,34 +5,26 @@ The app is built on a Mac. One of GitHub's Macs does it for every pull request i
 
 ## The first time
 
-1. Install Xcode from the App Store and open it once. In Xcode > Settings: under Components, get the iPadOS platform;
-   under Accounts, sign in with the Apple account that belongs to your developer team.
-2. Install [Homebrew](https://brew.sh), [Rust](https://rustup.rs), Node 24 and pnpm. Then, in the project's folder:
+1. Install Xcode from the App Store and open it once. In Xcode > Settings > Accounts, sign in with the Apple account
+   that belongs to your developer team.
+2. In Terminal, get this project and let its script prepare the Mac:
 
    ```sh
-   pnpm install --frozen-lockfile
-   rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+   git clone --branch ipad https://github.com/adampv/rbxport.git ~/rbxport-ipad
+   cd ~/rbxport-ipad
+   scripts/ipad-setup.sh
    ```
 
-3. Write `src-tauri/gen/local.json`. Git ignores this file, so it stays on your Mac. The team ID is under Membership at
-   developer.apple.com/account. The identifier is yours to choose, but **never change it afterwards**: to the iPad,
-   another identifier is another app with an empty library.
+   It gets Apple's iPadOS platform, Rust, Node, pnpm and rbxport's own parts, and makes the Xcode project. Where it
+   needs you, for Homebrew and Rust for example, it stops with one instruction. Follow it and start the script again.
 
-   ```json
-   { "identifier": "com.example.rbxport", "bundle": { "iOS": { "developmentTeam": "ABCDE12345" } } }
-   ```
-
-4. Make the Xcode project. It installs xcodegen, CocoaPods and libimobiledevice through Homebrew.
-
-   ```sh
-   pnpm tauri ios init --config src-tauri/gen/local.json
-   pnpm tauri icon src-tauri/icons/icon.png --output src-tauri/gen   # rbxport's icon instead of Tauri's
-   ```
-
-5. Connect the iPad with a cable, unlock it and tap Trust. Then switch on Settings > Privacy & Security > Developer Mode
+   It asks two questions and keeps the answers in `src-tauri/gen/local.json`, which Git ignores. The **team ID** is
+   under Membership details at [developer.apple.com/account](https://developer.apple.com/account). The **identifier** is
+   yours to choose, but never change it afterwards: to the iPad, another identifier is another app with an empty
+   library. The name under the icon is something else. It is in `src-tauri/Info.ios.plist` and can change at any time.
+3. Connect the iPad with a cable, unlock it and tap Trust. Then switch on Settings > Privacy & Security > Developer Mode
    on the iPad and let it restart. The switch appears only once the iPad has been connected to Xcode.
-
-6. Tell Apple about the iPad, if the team has never used one: developer.apple.com/account > Devices > +. The number it
+4. Tell Apple about the iPad, if the team has never used one: developer.apple.com/account > Devices > +. The number it
    asks for is the identifier in Xcode > Window > Devices and Simulators. Without a device in the team, the first build
    stops because there is nothing to sign for.
 
@@ -50,7 +42,8 @@ name. That app is slower, but it is the kind that GitHub's Macs have built alrea
 `src-tauri/gen/apple/rbxport.xcodeproj` once: Xcode explains problems with accounts and certificates better than the
 command line does.
 
-Delete `src-tauri/gen/apple` and repeat step 4 after a change of `bundle` in `tauri.ios.conf.json`, or of Tauri.
+Delete `src-tauri/gen/apple` and run `scripts/ipad-setup.sh` again after a change of `bundle` in `tauri.ios.conf.json`,
+or of Tauri.
 
 **At least once a year** the app has to be installed again, because Apple's permission inside it runs out. On that day
 it stops opening, but its data stays. Do it before a trip, not on one.

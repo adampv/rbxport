@@ -9,11 +9,11 @@
 # Tauri version that rbxport uses. Tauri repaired that in 2.12.5.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+PATH=$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.cargo/bin # a Terminal window from before an installation
 
 config=src-tauri/gen/local.json
 stop() { echo "$1" >&2; exit 1; }
-[ -f "$config" ] || stop "$config is missing: step 3 in docs/ipad/building.md."
-[ -d src-tauri/gen/apple ] || stop "The Xcode project is missing: step 4 in docs/ipad/building.md."
+[ -f "$config" ] && [ -d src-tauri/gen/apple ] || stop "This Mac is not ready yet. Run scripts/ipad-setup.sh first."
 kind=()
 if [ "${1-}" = --debug ]; then kind=(--debug); shift; fi
 if [ $# -eq 0 ]; then
