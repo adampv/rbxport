@@ -6,10 +6,14 @@ import { choose } from "./engine";
 const COLUMN = '.SyncManager-module__column[aria-label="Device"]';
 
 export async function chooseDrive(): Promise<void> {
+  const backend = await getBackend();
+  // Stays until a stick that an iPad wrote has played on a real player (docs/ipad/stick-safety.md).
+  const test = "This is a test version. Nobody has played a stick from it on a real player yet, so choose a stick that you do not need.";
+  if (!(await backend.confirm(test, { yes: "Choose a Stick", no: "Cancel", title: "Test version" }))) return;
   try {
     await choose("drive");
   } catch (error) {
-    await (await getBackend()).tell(errorMessage(error), "USB stick");
+    await backend.tell(errorMessage(error), "USB stick");
   }
 }
 

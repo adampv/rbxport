@@ -4,7 +4,9 @@ Two promises stand behind everything here that writes a stick: a stick the app c
 stick that was pulled out too early can be put right. This page says what keeps them, how that was tested, and what is
 still open.
 
-What is here so far is the engine. The app itself cannot open a stick on an iPad yet.
+What is here so far is the engine, and the way to a stick: the person picks it once in Apple's dialog, and the app finds
+it again (`src-tauri/src/mobile/`). It refuses a folder on a stick, and a stick that is open for reading only. Until a
+stick from an iPad has played on a real player, it asks for one that nobody needs.
 
 ## What can go wrong
 
@@ -149,35 +151,33 @@ middle of it ([building.md](building.md#when-github-does-not-run-the-jobs)).
 - A stick can say that data is written before it is, or damage other data when it loses power. No test on images shows
   that. The stick check after plugging it in again does. The recovery itself compares lengths and dates, and checksums
   only for the catalogs and its own list.
-- Nobody knows yet what iPadOS calls a FAT32 stick. macOS 26 also mounts it with Apple's new driver and calls it
-  `msdos`, which is a good sign. If the name is another one on an iPad, saves are slower (`staged_sync.rs`), a save can
-  stop with "The destination changed since export started" (`durable.rs`), a file over 4 GB is refused later, and the
-  stick check says that the stick is not FAT32, or that it does not know. The name then has to go into `FAT_NAMES` in
-  `crates/rbl-core/src/file_system.rs` and into `is_msdos` in `staged_sync.rs`, but only if exFAT sticks have another
-  one.
+- Nobody knows yet what iPadOS calls a FAT32 stick. "Test This iPad…" in the app will say it. macOS 26 also mounts it
+  with Apple's new driver and calls it `msdos`, which is a good sign. If the name is another one on an iPad, saves are
+  slower (`staged_sync.rs`), a save can stop with "The destination changed since export started" (`durable.rs`), a file
+  over 4 GB is refused later, and the stick check says that the stick is not FAT32, or that it does not know. The name
+  then has to go into `FAT_NAMES` in `crates/rbl-core/src/file_system.rs` and into `is_msdos` in `staged_sync.rs`, but
+  only if exFAT sticks have another one.
 - The recorded saves come from Linux. A Mac also writes small files called `._…` beside others. Only the test on
   GitHub's Mac has them.
 - Only a real player proves that a player likes a stick. Load one song in it before the first gig.
 
 ## What the app still needs
 
-1. Open a stick at all on an iPad: Apple's folder picker, and a check that the stick itself was picked and not a folder
-   on it.
-2. Look for an unfinished save whenever a stick is picked (`rbl_export::recovery_pending`, `recover`), finish it and say
+1. Look for an unfinished save whenever a stick is picked (`rbl_export::recovery_pending`, `recover`), finish it and say
    so. Today the next save does that. Opening the stick under Devices or importing from it repairs it, too, but the app
    does not say so, and which song was lost stands only in its log. Until then the Sync window says that the stick needs
    recovery, the panel under Devices calls it empty, and the app does not eject it.
-3. Never a dead end: if that fails, offer to write the stick again from the library on the iPad. If the stick is open
+2. Never a dead end: if that fails, offer to write the stick again from the library on the iPad. If the stick is open
    for reading only, say that a computer has to repair it.
-4. Keep a note on the iPad from just before the swap until after the last flush, so that the app can say "this stick is
+3. Keep a note on the iPad from just before the swap until after the last flush, so that the app can say "this stick is
    not finished, plug it in again" even after it was closed.
-5. Show "Do not unplug" with progress until the export call has returned, then "Safe to unplug".
-6. Keep the screen on and ask for time in the background during a save.
-7. After every repair, compare the size of every song with the export's record. Upstream only looks whether it exists.
-8. Undo a change that a player did not finish. SQLite leaves a filled `exportLibrary.db-journal` beside the library
+4. Show "Do not unplug" with progress until the export call has returned, then "Safe to unplug".
+5. Keep the screen on and ask for time in the background during a save.
+6. After every repair, compare the size of every song with the export's record. Upstream only looks whether it exists.
+7. Undo a change that a player did not finish. SQLite leaves a filled `exportLibrary.db-journal` beside the library
    then, and the app stops with "The device has a rollback journal". Until it can, put the stick back into that player,
    or open it in rekordbox.
-9. Run the song check at import, and the stick check after the save and once more after the stick was plugged in again.
+8. Run the song check at import, and the stick check after the save and once more after the stick was plugged in again.
    Only that last one may say "Ready".
 
 ## Before a gig
