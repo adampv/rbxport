@@ -134,8 +134,8 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
   "NSTimeZone", "NSURL",
 ] }
 objc2-ui-kit = { version = "0.3", default-features = false, features = [
-  "std", "block2", "objc2-uniform-type-identifiers", "NSLayoutAnchor", "NSLayoutConstraint", "UIDocumentPickerViewController", "UILayoutGuide",
-  "UIResponder", "UIView", "UIViewController", "UIViewLayoutRegion",
+  "std", "block2", "objc2-uniform-type-identifiers", "NSLayoutAnchor", "NSLayoutConstraint", "UIApplication", "UIDocumentPickerViewController",
+  "UILayoutGuide", "UIResponder", "UIView", "UIViewController", "UIViewLayoutRegion",
 ] }
 objc2-uniform-type-identifiers = { version = "0.3", default-features = false, features = ["std", "UTCoreTypes", "UTType"] }
 rbl-stickcheck = { path = "../crates/rbl-stickcheck" }

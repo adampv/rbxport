@@ -1,6 +1,7 @@
 //! iPadOS shows an app only the drives a person has picked in Apple's dialog. The app remembers them, and tells this
 //! module how to look for them (`src-tauri/src/mobile/places.rs`). Every place that asks for the connected drives gets
 //! that answer.
+use std::any::Any;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
@@ -19,6 +20,15 @@ static SEEN: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
 
 /// Says whom to ask. The app does so once, when it starts; `false` when it had been done before.
 pub fn set_source(source: &'static dyn Source) -> bool { SOURCE.set(source).is_ok() }
+
+/// Keeps the iPad awake until it is dropped.
+pub type Hold = Box<dyn Any + Send + Sync>;
+static KEEP_AWAKE: OnceLock<Box<dyn Fn() -> Hold + Send + Sync>> = OnceLock::new();
+
+/// Says how `awake::KeepAwake` works here. The app does so once, because this crate cannot talk to iPadOS itself.
+pub fn on_keep_awake(hold: impl Fn() -> Hold + Send + Sync + 'static) { let _ = KEEP_AWAKE.set(Box::new(hold)); }
+#[cfg_attr(not(target_os = "ios"), allow(dead_code, reason = "only an iPad asks this way"))]
+pub(crate) fn keep_awake() -> Option<Hold> { KEEP_AWAKE.get().map(|hold| hold()) }
 
 /// An app cannot eject. It can finish all writing and then leave the drive alone, and after that a person can pull it out.
 #[cfg_attr(not(target_os = "ios"), allow(dead_code, reason = "only an iPad ejects this way"))]

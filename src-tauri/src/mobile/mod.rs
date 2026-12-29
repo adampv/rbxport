@@ -1,4 +1,5 @@
 //! Everything the iPad build adds to the shell. Desktop builds never compile it.
+mod awake;
 pub mod compat;
 mod copies;
 pub mod dialogs;
@@ -12,6 +13,7 @@ mod trial;
 /// Runs once, before the library is opened.
 pub fn start(app: &tauri::AppHandle) {
     screen::keep_clear(app);
+    awake::install(app);
     dialogs::start(app);
 }
 
