@@ -83,12 +83,15 @@ jobs:
           key: Xcode-26.6
           cache-on-failure: true
 
-      - name: Make the Xcode project # also installs xcodegen and libimobiledevice
+      - name: Make the Xcode project # also installs xcodegen and libimobiledevice, but not CocoaPods, which these Macs have
         run: |
           pnpm tauri ios init --ci --skip-targets-install
           pnpm tauri icon src-tauri/icons/icon.png --output src-tauri/gen > /dev/null
       - name: Build for a simulated iPad
-        run: pnpm tauri ios build --ci --debug --no-sign --target aarch64-sim
+        run: |
+          pnpm tauri ios build --ci --debug --no-sign --target aarch64-sim
+          # Rust has to call the app's own version of this function and not the system's (src-tauri/src/mobile/parents.rs).
+          if nm -u src-tauri/gen/apple/build/arm64-sim/rbxport.app/rbxport* | grep 'realpath\$DARWIN_EXTSN'; then exit 1; fi
 
       - name: Start it in a simulated iPad
         run: scripts/ipad-simulator.sh src-tauri/gen/apple/build/arm64-sim/rbxport.app "$RUNNER_TEMP/ipad"

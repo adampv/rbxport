@@ -4,9 +4,10 @@
 //! written down anywhere. Two calls ask about every one of them: `realpath`, which is behind Rust's `canonicalize` and
 //! tells the stick writer that a file really lies on the stick, and `lstat` in SQLite, which opens no database when it
 //! fails. A "no" would stop every export. So both have a second way here, which is used only after iPadOS has said no.
-//! The test screen counts how often that happens. If it never does, this file can go.
+//! The test screen counts how often that happens. If it never does, and "full path of a file" works there all the same,
+//! this file can go.
 #![allow(unsafe_code, reason = "stands in for two functions of the system, and calls them")]
-use std::ffi::{c_char, c_int, c_void};
+use std::ffi::{c_char, c_int, c_void, CStr};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::OnceLock;
 
@@ -17,6 +18,9 @@ use crate::pretend::{lstat as system_lstat, realpath as system_realpath};
 use {libc::lstat as system_lstat, next_realpath as system_realpath};
 
 const LONGEST: usize = libc::PATH_MAX as usize;
+
+/// What Rust calls the system's `realpath`. On Apple's systems that is not its plain name.
+const REALPATH: &CStr = if cfg!(target_vendor = "apple") { c"realpath$DARWIN_EXTSN" } else { c"realpath" };
 
 static FULL_PATHS: AtomicU32 = AtomicU32::new(0);
 static FOLDERS: AtomicU32 = AtomicU32::new(0);
@@ -29,7 +33,8 @@ pub fn helped() -> (u32, u32) { (FULL_PATHS.load(Relaxed), FOLDERS.load(Relaxed)
 ///
 /// # Safety
 /// As for the system's `realpath`: `path` is null or a C string, and `out` is null or has room for `PATH_MAX` bytes.
-#[no_mangle]
+#[cfg_attr(target_vendor = "apple", export_name = "realpath$DARWIN_EXTSN")]
+#[cfg_attr(not(target_vendor = "apple"), no_mangle)]
 pub unsafe extern "C" fn realpath(path: *const c_char, out: *mut c_char) -> *mut c_char {
     // SAFETY: passes on what the caller vouches for.
     let answer = unsafe { system_realpath(path, out) };
@@ -55,7 +60,7 @@ pub unsafe fn next_realpath(path: *const c_char, out: *mut c_char) -> *mut c_cha
     static NEXT: OnceLock<Option<RealPath>> = OnceLock::new();
     // SAFETY: the name is a C string, and what the system finds under it is a function of this shape.
     let next = *NEXT.get_or_init(|| unsafe {
-        let found = libc::dlsym(libc::RTLD_NEXT, c"realpath".as_ptr());
+        let found = libc::dlsym(libc::RTLD_NEXT, REALPATH.as_ptr());
         (!found.is_null()).then(|| std::mem::transmute::<*mut c_void, RealPath>(found))
     });
     // Without it there is only the second way.

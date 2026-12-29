@@ -1,7 +1,6 @@
 //! A stick whose parent folders the system does not talk about. The test plays that system.
 #![allow(clippy::pedantic, clippy::unwrap_used, clippy::expect_used, clippy::panic, unsafe_code, dead_code)]
-// On a Mac, `canonicalize` calls a function of another name.
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 
 #[path = "../src/mobile/parents.rs"]
 mod parents;
@@ -35,7 +34,7 @@ mod pretend {
         unsafe {
             let files = rusqlite::ffi::sqlite3_vfs_find(std::ptr::null());
             let ours: unsafe extern "C" fn(*const c_char, *mut libc::stat) -> c_int = lstat;
-            (*files).xSetSystemCall.unwrap()(files, c"lstat".as_ptr(), Some(std::mem::transmute::<_, unsafe extern "C" fn()>(ours)));
+            (*files).xSetSystemCall.unwrap()(files, c"lstat".as_ptr(), Some(std::mem::transmute::<unsafe extern "C" fn(*const c_char, *mut libc::stat) -> c_int, unsafe extern "C" fn()>(ours)));
         }
     }
 }
