@@ -106,7 +106,7 @@ pub fn stored(text: &str) -> String {
     })
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 mod platform {
     use super::Value;
     use objc2::rc::Retained;
@@ -389,7 +389,7 @@ mod platform {
     }
 }
 
-#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+#[cfg(not(any(target_vendor = "apple", windows, target_os = "linux")))]
 mod platform {
     pub struct Formatter;
     impl Formatter {
