@@ -464,6 +464,8 @@ pub fn run() {
 
     #[cfg(mobile)]
     use mobile::compat::*;
+    #[cfg(mobile)]
+    mobile::follow_the_app();
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init());

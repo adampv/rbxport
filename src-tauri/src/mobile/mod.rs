@@ -4,11 +4,21 @@ pub mod compat;
 mod copies;
 pub mod dialogs;
 mod files;
+mod moved;
 mod parents;
 mod places;
 mod screen;
 pub mod test_screen;
 mod trial;
+
+/// Runs first of all, before the engine reads what it noted last time.
+pub fn follow_the_app() {
+    let Some(home) = dirs::home_dir() else { return };
+    let settings: Vec<_> = rbl_core::paths::rekordbox_settings_file().into_iter().collect();
+    if let Err(error) = moved::follow(&home, &rbl_backup::state_dir(), &settings) {
+        tracing::warn!(%error, "settings may still name the app's folder from before its update");
+    }
+}
 
 /// Runs once, before the library is opened.
 pub fn start(app: &tauri::AppHandle) {
