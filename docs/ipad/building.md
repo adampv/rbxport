@@ -79,8 +79,8 @@ done, and during a sync: iPadOS stops an app that nobody looks at.
 
 ## When GitHub does not run the jobs
 
-**"cancelled" without a single step.** GitHub drops a job when none of its Macs is free for 15 minutes. Nothing is wrong
-with the code. "Re-run failed jobs" on the run's page tries again.
+**"cancelled" without a single step.** No Mac was free: in this fork, GitHub gave such jobs up after 15 minutes. Nothing
+is wrong with the code. "Re-run failed jobs" on the run's page tries again.
 
 **"repository invocation blocked".** GitHub's machines are free for public repositories, but not without limit: [its
 terms](https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features#actions)

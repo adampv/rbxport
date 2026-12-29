@@ -52,7 +52,7 @@ jobs:
       - run: pnpm exec vitest run src/ipad
       - run: pnpm exec vite build --config vite.ipad.config.ts --outDir dist/ipad --emptyOutDir
 
-  # Both versions in one job. GitHub cancels a job that gets no Mac within 15 minutes, and free ones are rare.
+  # Both versions in one job. Free Macs are rare, and GitHub has cancelled jobs here that got none within 15 minutes.
   app:
     needs: page
     if: ${{ !github.event.repository.private && github.event_name != 'push' }}
