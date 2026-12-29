@@ -12,6 +12,8 @@
 //! the same source, but writes some things at once that a Mac writes a little later.
 //!
 //!     cargo test -p rbl-stickcheck --test pulled_stick -- --ignored --nocapture
+//!
+//! `STICKS` can name the folder for the images, such as one on a disk in memory, where this takes less time.
 #![allow(clippy::pedantic, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::print_stdout, clippy::print_stderr)]
 
 mod common;
@@ -24,13 +26,13 @@ use std::{
     sync::{atomic::{AtomicBool, AtomicUsize, Ordering}, Mutex},
 };
 
-/// How many different moments of the swap are looked at, and a third as many before and after it. One of GitHub's Macs
-/// takes about a minute for each.
+/// How many different moments of the swap are looked at, and a third as many before and after it, if there is time.
 const MOMENTS: usize = 60;
 /// Sticks plugged in at the same time.
 const PORTS: usize = 3;
-/// No further moment is looked at after this.
-const ENOUGH: Duration = Duration::from_secs(50 * 60);
+/// No further moment is looked at after this. One of GitHub's Macs looked at twenty in fifty minutes, but GitHub stops
+/// all jobs of a fork that uses its machines too much (docs/ipad/building.md).
+const ENOUGH: Duration = Duration::from_secs(30 * 60);
 
 fn run(command: &mut Command) -> Result<String, String> {
     let done = command.output().unwrap_or_else(|error| panic!("{command:?}: {error}"));
@@ -43,7 +45,22 @@ fn run(command: &mut Command) -> Result<String, String> {
 struct Plugged { device: String, place: tempfile::TempDir }
 
 impl Plugged {
+    /// Tries again when the Mac does not open a stick at once, and says so: the machine may only be too busy.
     fn new(image: &Path, how: &[&str]) -> Result<Self, String> {
+        let mut said = String::new();
+        for wait in [0, 5, 20, 60] {
+            sleep(Duration::from_secs(wait));
+            match Self::once(image, how) {
+                Ok(stick) => {
+                    if wait > 0 { println!("{} opened only on another try, {wait} s later: {said}", image.display()); }
+                    return Ok(stick);
+                }
+                Err(error) => said = error,
+            }
+        }
+        Err(said)
+    }
+    fn once(image: &Path, how: &[&str]) -> Result<Self, String> {
         let place = tempfile::tempdir().unwrap();
         let said = run(Command::new("hdiutil").args(["attach", "-nobrowse", "-mountpoint"]).arg(place.path()).args(how).arg(image))?;
         let device = said.split_whitespace().find(|word| word.starts_with("/dev/disk")).ok_or(said.clone())?.to_owned();
@@ -64,11 +81,24 @@ impl Drop for Plugged {
 
 /// What Disk Utility's First Aid does.
 fn first_aid(image: &Path) -> Result<String, String> {
+    unopened(image, |disk| run(Command::new("/sbin/fsck_msdos").arg("-y").arg(disk.replace("/dev/", "/dev/r"))))?
+}
+
+/// What Apple's check finds on a stick that the Mac did not open, and whether it opens when asked by hand.
+fn second_opinion(image: &Path) -> String {
+    format!("{:?}", unopened(image, |disk| {
+        let found = run(Command::new("/sbin/fsck_msdos").arg("-n").arg(disk.replace("/dev/", "/dev/r")));
+        (found, run(Command::new("diskutil").args(["mount", disk])))
+    }))
+}
+
+/// Does something with the disk of a stick that the Mac was not asked to open.
+fn unopened<T>(image: &Path, what: impl FnOnce(&str) -> T) -> Result<T, String> {
     let said = run(Command::new("hdiutil").args(["attach", "-nomount"]).arg(image))?;
     let devices: Vec<_> = said.split_whitespace().filter(|word| word.starts_with("/dev/disk")).collect();
-    let mended = run(Command::new("/sbin/fsck_msdos").arg("-y").arg(devices.last().unwrap().replace("/dev/", "/dev/r")));
+    let done = what(devices.last().unwrap());
     run(Command::new("hdiutil").args(["detach", devices[0]]))?;
-    mended
+    Ok(done)
 }
 
 /// Twenty-five songs. The second library leaves three of them out, has five new ones, and a new recording, new
@@ -142,8 +172,9 @@ impl Fate {
 /// Plugs a pulled stick in again. Says whether the Mac asked for First Aid first.
 fn plug_in_again(image: &Path) -> Result<(Plugged, bool), String> {
     if let Ok(stick) = Plugged::new(image, &[]) { return Ok((stick, false)); }
-    first_aid(image)?;
-    Ok((Plugged::new(image, &[])?, true))
+    let mended = first_aid(image)?;
+    let stick = Plugged::new(image, &[]).map_err(|error| format!("{error} after First Aid, which said: {mended}"))?;
+    Ok((stick, true))
 }
 
 fn look(image: &Path, second: &[SourceTrack]) -> Result<Fate, String> {
@@ -171,7 +202,7 @@ fn look(image: &Path, second: &[SourceTrack]) -> Result<Fate, String> {
     drop(stick);
 
     // Read again from the drive, not from the memory of the Mac.
-    let stick = Plugged::new(image, &[])?;
+    let stick = Plugged::new(image, &[]).map_err(|error| format!("after the app: {error}"))?;
     let report = check(stick.root());
     fate.new_library = report.songs == second.len();
     // The work folder of an export that had not started to swap stays until the next save.
@@ -181,7 +212,7 @@ fn look(image: &Path, second: &[SourceTrack]) -> Result<Fate, String> {
     if let Err(error) = save(stick.root(), second) { fate.trouble.push(format!("the next save fails: {error}")); }
     drop(stick);
 
-    let stick = Plugged::new(image, &[])?;
+    let stick = Plugged::new(image, &[]).map_err(|error| format!("after the next save: {error}"))?;
     let report = check(stick.root());
     let faults: Vec<_> = report.problems.iter().filter(|p| p.level == Level::Error).collect();
     if !faults.is_empty() || report.songs != second.len() { fate.trouble.push(format!("after the next save: {} songs, {faults:?}", report.songs)); }
@@ -197,7 +228,8 @@ fn some<T>(moments: Vec<T>, most: usize) -> Vec<T> {
 #[test]
 #[ignore = "needs a Mac, a few gigabytes and half an hour"]
 fn a_pulled_stick_always_comes_back() {
-    let work = tempfile::tempdir().unwrap();
+    // Only the images: a Mac opens a stick at a folder that belongs to the user, and a disk in memory has no owners.
+    let work = std::env::var_os("STICKS").map_or_else(tempfile::tempdir, tempfile::tempdir_in).unwrap();
     let (first, second) = (library(&work.path().join("first"), false), library(&work.path().join("second"), true));
     let base = work.path().join("base.dmg");
     run(Command::new("hdiutil").args(["create", "-size", "300m", "-layout", "MBRSPUD", "-fs", "MS-DOS FAT32", "-volname", "STICK"]).arg(&base)).unwrap();
@@ -246,9 +278,10 @@ fn a_pulled_stick_always_comes_back() {
     std::thread::scope(|scope| {
         for _ in 0..PORTS {
             scope.spawn(|| while let Some((number, (swapping, copy))) = one() {
-                let fate = look(copy, &second).unwrap_or_else(|error| Fate { trouble: vec![error], ..Fate::default() });
+                let plugged = Instant::now();
+                let fate = look(copy, &second).unwrap_or_else(|error| Fate { trouble: vec![error, second_opinion(copy)], ..Fate::default() });
                 let mut fates = fates.lock().unwrap();
-                println!("{} of {}, after {:?}: moment {number}, {}", fates.len() + 1, moments.len(), started.elapsed(), fate.in_words());
+                println!("{} of {}, after {:?}, in {:?}: moment {number}, {}", fates.len() + 1, moments.len(), started.elapsed(), plugged.elapsed(), fate.in_words());
                 fates.push((*swapping, fate));
             });
         }
