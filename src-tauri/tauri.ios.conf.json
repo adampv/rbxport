@@ -7,7 +7,7 @@
     "frontendDist": "../dist/ipad"
   },
   "app": {
-    "windows": [{ "label": "main" }]
+    "windows": [{ "label": "main", "backgroundColor": "#000000" }]
   },
   "bundle": {
     "resources": null,

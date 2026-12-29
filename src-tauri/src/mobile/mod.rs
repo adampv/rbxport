@@ -5,9 +5,11 @@ pub mod dialogs;
 mod files;
 mod parents;
 mod places;
+mod screen;
 
 /// Runs once, before the library is opened.
 pub fn start(app: &tauri::AppHandle) {
+    screen::keep_clear(app);
     dialogs::start(app);
 }
 

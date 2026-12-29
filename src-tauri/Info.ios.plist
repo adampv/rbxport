@@ -6,6 +6,14 @@
 -->
 <plist version="1.0">
 <dict>
+  <!-- The name below the icon, in the Files app and in Apple's questions. The project's own name stays "rbxport". -->
+  <key>CFBundleDisplayName</key>
+  <string>RB Export: iPad</string>
+
+  <!-- The page is dark. With this, the clock and Apple's dialogs fit it. -->
+  <key>UIUserInterfaceStyle</key>
+  <string>Dark</string>
+
   <!-- The start-up that iPadOS 27 demands. Tauri's window library (tao) supplies the scene and names it in code,
        but apps built with Xcode 27 are reported to crash at the start when this list does not name it, too
        (tauri-apps/tauri issue 15719). One window only: the engine expects one library window. -->
@@ -35,7 +43,7 @@
 
   <!-- PRO DJ LINK: iPadOS shows this text when the app first looks for players on the network. -->
   <key>NSLocalNetworkUsageDescription</key>
-  <string>rbxport looks for DJ players and mixers on your network, so that they can load tracks from this iPad.</string>
+  <string>The app looks for DJ players and mixers on your network, so that they can load tracks from this iPad.</string>
 
   <!-- Writing a USB stick goes on while the app is in the background. The names must start with the app's
        identifier; ".*" stands for one name per export. -->

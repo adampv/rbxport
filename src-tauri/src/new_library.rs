@@ -126,7 +126,14 @@ pub async fn switch_library(app: tauri::AppHandle, master_db: String) -> AppResu
             AppError::new(ErrorKind::Internal, "Failed to switch Master Database.").with_detail(e.to_string())
         })?;
         tracing::info!(path = %switched.master_db.display(), "switched master database; restarting");
+        #[cfg(desktop)]
         app.restart();
+        // An iPad app cannot start itself again. The page has asked the person to do it.
+        #[cfg(mobile)]
+        {
+            drop(app);
+            std::process::exit(0)
+        }
     })
     .await
 }

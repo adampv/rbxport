@@ -26,7 +26,7 @@ RELIED_ON = [
     ("client function", CLIENT, r"export (async )?function {}\b", "nativeTrackDragging setHistoryMenu getBackend"),
     ("shortcut function", "src/lib/shortcuts.ts", r"export function {}\b", "menuAccelerator"),
     ("backend method", TYPES, r"^  {}\(", "openPreferences openSyncWindow openReportWindow openLogWindow"
-     " openMissingFiles closeWindow onMenu setMenuLabels setMenuEnabled checkForUpdate appVersion tell"
+     " openMissingFiles closeWindow onMenu setMenuLabels setMenuEnabled checkForUpdate appVersion tell switchLibrary"
      " exportLoopWav exportPlaylistFile exportXml saveLogText"),
     ("menu command", "src-tauri/src/menu.rs", r'"{}"', "import import-folder import-xml missing duplicates export-xml"
      " undo redo info sub layout-one layout-two layout-simple layout-browser settings locate-loaded"),
@@ -35,12 +35,14 @@ RELIED_ON = [
     ("style", PLAYER, r"\.{}\b", "padDelete padCluster player"),
     ("style", TREE, r"\.{}\b", "ejectButton"),
     ("style", SYNC + ".module.css", r"\.{}\b", "column list empty formatButton"),
+    ("style", "src/views/library/NewLibraryDialog.module.css", r"\.{}\b", "buttons"),
+    ("style", "src/views/settings/Preferences.module.css", r"\.{}\b", "aboutHeader aboutUpdates"),
     ("style setting", "src", r"{}:", "--s-menu-row-h --s-player-right-w --s-pad-tab-w"),
     ("label", "src", r'data-testid="{}"', "player-overview player-detail track-scroll"),
     ("page structure", TABLE, r"{}", 'role="radio" aria-selected data-col role="separator"'),
     ("page structure", SYNC + ".tsx", r"{}", 'aria-label="Device" aria-label="Devices"'),
     ("page structure", "src/components", r"{}", 'role="menu"'),
-    ("page structure", "index.html", r"{}", '/src/main\\.tsx name="viewport"'),
+    ("page structure", "index.html", r"{}", "/src/main\\.tsx"),
 ]
 MAC_RUST = re.compile(r'target_os\s*=\s*"macos"')
 MAC_PAGE = re.compile(r"\bdetectPlatform\(|\bisMac\b|\.mac\b")

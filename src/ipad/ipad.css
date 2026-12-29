@@ -16,8 +16,11 @@ html:root { --s-menu-row-h: 36px; }
 [data-ipad-drives] button { width: 100%; min-height: 44px; font-size: 16px; color: #fff; background: #0a5fd0; border: 0; border-radius: 8px; }
 [data-ipad-drives] p { margin: 10px 0 0; font-size: 14px; line-height: 1.4; color: var(--c-text-dim); }
 .SyncManager-module__list[aria-label="Devices"] > .SyncManager-module__empty { display: none; }
-/* An app cannot format a drive on an iPad. */
-.SyncManager-module__formatButton { display: none !important; }
+/* What an app cannot do on an iPad: format a drive, close itself, install a desktop update. */
+.SyncManager-module__formatButton,
+.NewLibraryDialog-module__buttons > button[type="button"],
+.Preferences-module__aboutHeader > button,
+.Preferences-module__aboutUpdates { display: none !important; }
 
 /* touch.ts replays drags itself; keep the system's own drag from starting too (check on a device). */
 [draggable="true"] { -webkit-user-drag: none; }

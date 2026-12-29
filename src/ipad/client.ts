@@ -29,7 +29,11 @@ function overrides(upstream: Backend): Partial<Backend> {
     // There is one window. Upstream draws these in the page when the opener says no.
     openPreferences: drawnInPage,
     openSyncWindow: drawnInPage,
-    openReportWindow: drawnInPage,
+    // Reports go to upstream's author, who does not make this version.
+    openReportWindow: async () => {
+      await upstream.tell("This iPad version is not made by the rbxport project. Please tell the person you got it from, not the project.", "Report a problem");
+      return true;
+    },
     openLogWindow: drawnInPage,
     openMissingFiles: drawnInPage,
     exportLoopWav: (...loop) => kept(upstream.exportLoopWav(...loop)),
@@ -38,6 +42,11 @@ function overrides(upstream: Backend): Partial<Backend> {
     saveLogText: (text) => kept(upstream.saveLogText(text)),
     // An iPad app does not close itself: this would leave an empty screen.
     closeWindow: () => Promise.resolve(),
+    // And it cannot start itself again, which is how upstream changes to another library.
+    switchLibrary: async (masterDb) => {
+      await upstream.tell("The app closes now. Open it again to use the other library.", "Another library");
+      await upstream.switchLibrary(masterDb);
+    },
     // Upstream's check needs the desktop updater, which the iPad app does not load.
     checkForUpdate: async () => ({
       currentVersion: await upstream.appVersion(),

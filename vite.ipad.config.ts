@@ -21,9 +21,7 @@ export default defineConfig(async (env) => {
         order: "pre" as const,
         handler: (html: string) => {
           if (!html.includes("/src/main.tsx")) throw new Error("upstream's entry moved: update vite.ipad.config.ts");
-          return html
-            .replace("/src/main.tsx", "/src/ipad/main.ts")
-            .replace("initial-scale=1.0", "initial-scale=1.0, viewport-fit=cover");
+          return html.replace("/src/main.tsx", "/src/ipad/main.ts");
         },
       },
     }, {
