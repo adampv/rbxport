@@ -62,8 +62,8 @@ with the code. "Re-run failed jobs" on the run's page tries again.
 
 **"repository invocation blocked".** GitHub's machines are free for public repositories, but not without limit: [its
 terms](https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features#actions)
-let it restrict excessive use. On 29 December 2026 it stopped every job of this fork, after about 14 hours of Mac jobs
-in a day and a half, 10 of them for stick tests. The Actions page then said: "Workflows are not currently being run on
-this fork due to the scale of GitHub Actions usage. A repository maintainer can choose to re-enable these." Nothing in
-the repository is lost by that, and your own Mac can still build the app. Since then a Mac works only for a pull request
+let it restrict excessive use. On 29 December 2026 it stopped every job of this fork, after almost 13 hours of Mac jobs
+on one day, 10 of them for stick tests. The Actions page then said: "Workflows are not currently being run on this fork
+due to the scale of GitHub Actions usage. A repository maintainer can choose to re-enable these." Nothing in the
+repository is lost by that, and your own Mac can still build the app. Since then a Mac works only for a pull request
 into `ipad` and when it is started by hand. Keep it that way, or the pause comes back.
